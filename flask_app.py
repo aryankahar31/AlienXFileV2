@@ -429,7 +429,7 @@ def response_headers(response):
         "img-src 'self' data: https://litter.catbox.moe; "
         "media-src 'self'; "
         "object-src 'self'; "
-        "base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+        "base-uri 'self'; frame-ancestors 'self' https://aryankahar.vercel.app http://localhost:3000 http://localhost:4173 http://127.0.0.1:3000 http://127.0.0.1:4173; form-action 'self'"
     )
     if request.endpoint != 'static':
         response.headers['Cache-Control'] = 'no-store'
