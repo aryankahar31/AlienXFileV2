@@ -152,6 +152,8 @@ class FeaturesTest(unittest.TestCase):
             self.assertEqual(self.client.post('/api/room/create').status_code, 429)
 
     def test_request_files_limits_blocked_extensions_escaping_and_isolation(self):
+        import io
+        import requests as _req
         created = self.client.post('/api/request/create', json={
             'title': 'CS-101 <script>alert(1)</script>', 'description': 'PDF only', 'expire': '24h',
         })
@@ -160,27 +162,31 @@ class FeaturesTest(unittest.TestCase):
         code = data['code']
         manage_url = data['manage_url']
 
-        up = self.client.post('/upload', data={'mode': 'text', 'text': 'assignment body', 'expire': '24h'})
-        share_key = up.get_json()['uploads'][0]['key']
+        blob_resp = _req.Response()
+        blob_resp.status_code = 200
+        blob_resp._content = b'{"url": "https://teststore.private.blob.vercel-storage.com/shares/' + b'd' * 32 + b'/lab2.pdf"}'
+        blob_resp._content_consumed = True
 
-        # Blocked extension rejected
-        bad = self.client.post(f'/api/request/{code}/submit', json={
-            'share_key': share_key, 'sender_name': 'Aryan', 'filename': 'virus.bat',
-        })
-        self.assertEqual(bad.status_code, 400)
-
-        # Valid submission succeeds and escapes XSS in collector view
-        sub = self.client.post(f'/api/request/{code}/submit', json={
-            'share_key': share_key, 'sender_name': '<b>Aryan</b>', 'filename': 'lab2.pdf',
-        })
-        self.assertEqual(sub.status_code, 201)
-
-        # Submission count limit enforced
-        with patch.object(features, 'REQUEST_MAX_SUBMISSIONS', 1):
-            capped = self.client.post(f'/api/request/{code}/submit', json={
-                'share_key': share_key, 'sender_name': 'Bob', 'filename': 'lab3.pdf',
+        with patch.dict(app.config, BLOB_READ_WRITE_TOKEN='vercel_blob_rw_teststore_fake'), \
+             patch('flask_app.requests.put', return_value=blob_resp):
+            # Blocked extension rejected
+            bad = self.client.post(f'/api/request/{code}/upload', data={
+                'sender_name': 'Aryan', 'file': (io.BytesIO(b'bad'), 'virus.bat'),
             })
-            self.assertEqual(capped.status_code, 429)
+            self.assertEqual(bad.status_code, 400)
+
+            # Valid submission succeeds and escapes XSS in collector view
+            sub = self.client.post(f'/api/request/{code}/upload', data={
+                'sender_name': '<b>Aryan</b>', 'file': (io.BytesIO(b'assignment body'), 'lab2.pdf'),
+            })
+            self.assertEqual(sub.status_code, 201)
+
+            # Submission count limit enforced
+            with patch.object(features, 'REQUEST_MAX_SUBMISSIONS', 1):
+                capped = self.client.post(f'/api/request/{code}/upload', data={
+                    'sender_name': 'Bob', 'file': (io.BytesIO(b'assignment 2'), 'lab3.pdf'),
+                })
+                self.assertEqual(capped.status_code, 429)
 
         # Public view hides submissions & escapes title
         pub = self.client.get(f'/r/{code}')

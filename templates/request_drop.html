@@ -9,6 +9,9 @@
     <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/favicon-upload.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/multi-upload.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/my-history.js') }}"></script>
     <script src="{{ url_for('static', filename='js/singularity-portal.js') }}" defer></script>
 </head>
 <body class="dark">
@@ -18,73 +21,243 @@
 
     <main class="narrow-shell">
         <section class="surface-card">
-            <div class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span><span>{{ 'Collector Inbox' if is_manager else 'File Submission' }}</span></div>
-            <h1 style="margin:0 0 8px;font-family:var(--font-display);font-size:2rem;letter-spacing:-0.03em;">{{ req.title }}</h1>
-            {% if req.description %}
-            <p class="notice" style="margin-bottom:20px;">{{ req.description }}</p>
-            {% endif %}
+            <div class="eyebrow">
+                <span class="eyebrow-dot" aria-hidden="true"></span>
+                <span>{{ 'Collector Inbox' if is_manager else 'File Submission' }}</span>
+                {% if req.is_closed %}
+                <span class="spaces-status is-expired" style="margin-left:8px;">Closed</span>
+                {% endif %}
+            </div>
+            <h1 id="reqHeading" style="margin:0 0 8px;font-family:var(--font-display);font-size:2rem;letter-spacing:-0.03em;">{{ req.title }}</h1>
+            <p id="reqDescText" class="notice" style="margin-bottom:14px;{% if not req.description %}display:none;{% endif %}">{{ req.description }}</p>
+            <p class="notice" id="reqExpiryLine" style="margin-bottom:20px;font-family:var(--font-mono);font-size:12px;">
+                {% if req.is_closed %}Status: Closed to new submissions{% else %}Expires: <time id="reqExpiresAt" datetime="{{ req.expires }}">{{ req.expires }}</time>{% endif %}
+            </p>
 
             {% if is_manager %}
-            <h2 style="font-family:var(--font-mono);font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--text-muted);margin:16px 0 12px;">Received Submissions ({{ submissions|length }})</h2>
-            {% if submissions %}
-            <div style="display:grid;gap:10px;">
+            <div class="collector-toolbar">
+                <button type="button" id="copyDropLinkBtn" class="result-btn-primary" style="min-height:38px;padding:0 16px;font-size:12.5px;">Copy Upload Link</button>
+                {% if submissions %}
+                <a href="/api/request/{{ req.code }}/zip?manage={{ manage_token }}" class="result-btn-secondary" style="min-height:38px;padding:0 16px;font-size:12.5px;">Download All as ZIP ({{ submissions|length }})</a>
+                {% endif %}
+                <button type="button" class="result-secondary-link" data-extend="24h">+24h</button>
+                <button type="button" class="result-secondary-link" data-extend="72h">+3d</button>
+                <button type="button" class="result-secondary-link" data-extend="168h">+7d</button>
+                <button type="button" id="closeRequestBtn" class="result-secondary-link">Close Link</button>
+            </div>
+
+            <details class="advanced-section" style="margin:16px 0;">
+                <summary>Edit title &amp; instructions</summary>
+                <form id="editRequestForm" style="display:grid;gap:10px;padding-top:12px;">
+                    <input type="text" id="editTitleInput" class="field-input" value="{{ req.title }}" maxlength="120" required>
+                    <input type="text" id="editDescInput" class="field-input" value="{{ req.description or '' }}" maxlength="400" placeholder="Instructions (optional)">
+                    <button type="submit" class="result-btn-primary" style="justify-self:start;min-height:38px;">Save Changes</button>
+                </form>
+            </details>
+
+            <p id="managerStatus" class="notice" role="status" aria-live="polite" style="margin-bottom:14px;"></p>
+
+            <h2 style="font-family:var(--font-mono);font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--text-muted);margin:16px 0 12px;">Received Submissions (<span id="subCount">{{ submissions|length }}</span>)</h2>
+            <div id="submissionsList" style="display:grid;gap:10px;">
                 {% for s in submissions %}
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border:1px solid var(--border-subtle);border-radius:var(--radius-md);background:var(--bg-canvas);">
-                    <div>
-                        <strong style="display:block;font-size:14px;">{{ s.filename }}</strong>
-                        <small class="notice" style="margin:0;">From: {{ s.sender_name }} · {{ s.size|filesizeformat }}</small>
+                <div class="room-feed-card" data-sub-id="{{ s.id }}">
+                    <div class="room-feed-head">
+                        <span><strong>{{ s.sender_name }}</strong> · {{ s.size|filesizeformat }} · <time class="sub-time" datetime="{{ s.created_at }}">{{ s.created_at }}</time></span>
+                        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                            <a href="{{ s.download_url }}" class="result-secondary-link" style="min-height:30px;font-size:12px;">Download</a>
+                            <button type="button" class="mq-btn mq-btn-remove delete-sub-btn" data-sub-id="{{ s.id }}">Delete</button>
+                        </div>
                     </div>
-                    <a href="{{ s.download_url }}" class="btn-secondary" style="min-height:36px;font-size:12.5px;">Download</a>
+                    <p style="margin:0;font-weight:600;font-size:14px;word-break:break-word;">{{ s.filename }}</p>
                 </div>
+                {% else %}
+                <p class="notice">No files submitted yet. Share <code>{{ request.url_root }}r/{{ req.code }}</code> to start collecting files.</p>
                 {% endfor %}
             </div>
+
+            <script>
+            (function () {
+              var CODE = {{ req.code | tojson }};
+              var TOKEN = {{ manage_token | tojson }};
+              var statusEl = document.getElementById('managerStatus');
+              var uploadUrl = window.location.origin + '/r/' + CODE;
+
+              document.querySelectorAll('.sub-time, #reqExpiresAt').forEach(function (t) {
+                var d = new Date(t.dateTime);
+                if (!Number.isNaN(d.getTime())) {
+                  t.textContent = d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+                }
+              });
+
+              document.getElementById('copyDropLinkBtn').addEventListener('click', function () {
+                var btn = this;
+                if (!navigator.clipboard) return;
+                navigator.clipboard.writeText(uploadUrl).then(function () {
+                  btn.textContent = 'Copied';
+                  setTimeout(function () { btn.textContent = 'Copy Upload Link'; }, 1500);
+                });
+              });
+
+              function managePatch(payload, okMsg) {
+                statusEl.textContent = 'Updating...';
+                fetch('/api/request/' + encodeURIComponent(CODE) + '/manage', {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json', 'X-Manage-Token': TOKEN },
+                  body: JSON.stringify(payload)
+                })
+                .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || 'Update failed'); return d; }); })
+                .then(function (d) {
+                  statusEl.textContent = okMsg;
+                  if (d.title) document.getElementById('reqHeading').textContent = d.title;
+                  var descEl = document.getElementById('reqDescText');
+                  if (typeof d.description === 'string') {
+                    descEl.textContent = d.description;
+                    descEl.style.display = d.description ? '' : 'none';
+                  }
+                  if (d.is_closed) {
+                    document.getElementById('reqExpiryLine').textContent = 'Status: Closed to new submissions';
+                  } else if (d.expires) {
+                    var dt = new Date(d.expires);
+                    document.getElementById('reqExpiryLine').textContent = 'Expires: ' + dt.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+                  }
+                })
+                .catch(function (err) { statusEl.textContent = err.message; });
+              }
+
+              document.getElementById('editRequestForm').addEventListener('submit', function (e) {
+                e.preventDefault();
+                managePatch({
+                  title: document.getElementById('editTitleInput').value.trim(),
+                  description: document.getElementById('editDescInput').value.trim()
+                }, 'Request details updated.');
+              });
+
+              document.querySelectorAll('[data-extend]').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                  managePatch({ extend: btn.getAttribute('data-extend') }, 'Expiry extended.');
+                });
+              });
+
+              document.getElementById('closeRequestBtn').addEventListener('click', function () {
+                if (!window.confirm('Close this request link to new submissions?')) return;
+                managePatch({ close: true }, 'Request link closed.');
+              });
+
+              document.querySelectorAll('.delete-sub-btn').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                  var subId = btn.getAttribute('data-sub-id');
+                  fetch('/api/request/' + encodeURIComponent(CODE) + '/submissions/' + encodeURIComponent(subId), {
+                    method: 'DELETE',
+                    headers: { 'X-Manage-Token': TOKEN }
+                  })
+                  .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || 'Delete failed'); return d; }); })
+                  .then(function () {
+                    var card = btn.closest('[data-sub-id]');
+                    if (card) card.remove();
+                    var cnt = document.getElementById('subCount');
+                    if (cnt) cnt.textContent = String(document.querySelectorAll('#submissionsList [data-sub-id]').length);
+                    statusEl.textContent = 'Submission deleted.';
+                  })
+                  .catch(function (err) { statusEl.textContent = err.message; });
+                });
+              });
+            })();
+            </script>
             {% else %}
-            <p class="notice">No files submitted yet. Share <code>{{ request.url_root }}r/{{ req.code }}</code> to start collecting files.</p>
-            {% endif %}
-            {% else %}
-            <form id="dropSubmitForm" style="display:grid;gap:14px;">
+            <div style="display:grid;gap:14px;">
                 <div>
                     <label for="senderName" style="display:block;font-size:13px;font-weight:600;margin-bottom:6px;">Your name or roll number</label>
                     <input type="text" id="senderName" class="field-input" placeholder="e.g. Aryan Kahar" maxlength="60" required>
                 </div>
-                <div>
-                    <label for="dropFile" style="display:block;font-size:13px;font-weight:600;margin-bottom:6px;">Select file to submit</label>
-                    <input type="file" id="dropFile" class="field-input" style="padding-top:9px;" required>
-                </div>
-                <button type="submit" class="btn-primary elory-pill-cta">Upload Submission</button>
+                <label for="dropFile" id="dropUploadZone" class="mq-dropzone">
+                    <strong>Drop files, click to pick multiple, or Ctrl+V / ⌘V to paste</strong>
+                    <small>Up to 100 MB per file · Submitters cannot view other submissions</small>
+                    <input type="file" id="dropFile" multiple hidden>
+                </label>
+                <div id="dropUploadQueue" class="mq-list"></div>
                 <p id="dropStatus" class="notice" role="status" aria-live="polite"></p>
-            </form>
+            </div>
+
+            <div id="submitterReceipts" class="history-section" hidden>
+                <h2 class="history-title">Your Upload Receipts (this browser only)</h2>
+                <div id="receiptsList" style="display:grid;gap:8px;"></div>
+            </div>
+
             <script>
-            document.getElementById('dropSubmitForm').addEventListener('submit', function (e) {
-              e.preventDefault();
-              var file = document.getElementById('dropFile').files[0];
-              var sender = document.getElementById('senderName').value.trim();
-              var status = document.getElementById('dropStatus');
-              if (!file) return;
-              status.textContent = 'Uploading ' + file.name + '...';
-              var fd = new FormData();
-              fd.append('mode', 'file');
-              fd.append('expire', '72h');
-              fd.append('file', file);
-              fetch('/upload', { method: 'POST', body: fd })
-                .then(function (r) { return r.json(); })
-                .then(function (d) {
-                  var up = d.uploads && d.uploads[0];
-                  if (!up) throw new Error(d.error || 'Upload failed');
-                  return fetch('/api/request/{{ req.code }}/submit', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ share_key: up.key, sender_name: sender, filename: up.name || file.name, size: up.size || file.size })
-                  });
-                })
-                .then(function (r) { return r.json(); })
-                .then(function (res) {
-                  if (!res.ok) throw new Error(res.error || 'Submit failed');
-                  status.textContent = 'Submitted successfully! Your file has been delivered privately.';
-                  document.getElementById('dropSubmitForm').reset();
-                })
-                .catch(function (err) { status.textContent = err.message || 'Submission failed.'; });
-            });
+            (function () {
+              var CODE = {{ req.code | tojson }};
+              var RECEIPT_KEY = 'alienx_receipts_' + CODE;
+              var senderInput = document.getElementById('senderName');
+              var statusEl = document.getElementById('dropStatus');
+              var receiptsWrap = document.getElementById('submitterReceipts');
+              var receiptsList = document.getElementById('receiptsList');
+
+              function loadReceipts() {
+                try { return JSON.parse(localStorage.getItem(RECEIPT_KEY) || '[]'); } catch (_) { return []; }
+              }
+              function saveReceipt(rec) {
+                var list = loadReceipts();
+                list.unshift(rec);
+                try { localStorage.setItem(RECEIPT_KEY, JSON.stringify(list.slice(0, 50))); } catch (_) {}
+                renderReceipts();
+              }
+              function renderReceipts() {
+                var list = loadReceipts();
+                receiptsList.replaceChildren();
+                if (!list.length) { receiptsWrap.hidden = true; return; }
+                receiptsWrap.hidden = false;
+                list.forEach(function (r) {
+                  var row = document.createElement('div');
+                  row.className = 'history-item';
+                  var left = document.createElement('span');
+                  left.textContent = r.filename + ' (' + window.AlienXMultiUpload.formatSize(r.size || 0) + ')';
+                  var right = document.createElement('span');
+                  right.className = 'notice';
+                  right.style.margin = '0';
+                  right.textContent = 'Delivered · ' + new Date(r.createdAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+                  row.append(left, right);
+                  receiptsList.append(row);
+                });
+              }
+              renderReceipts();
+
+              var expEl = document.getElementById('reqExpiresAt');
+              if (expEl) {
+                var dt = new Date(expEl.dateTime);
+                if (!Number.isNaN(dt.getTime())) expEl.textContent = dt.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+              }
+
+              if (window.AlienXMultiUpload) {
+                window.AlienXMultiUpload.attach({
+                  dropzone: document.getElementById('dropUploadZone'),
+                  input: document.getElementById('dropFile'),
+                  listEl: document.getElementById('dropUploadQueue'),
+                  maxBytes: 100 * 1000 * 1000,
+                  autoStart: true,
+                  validateBeforeUpload: function () {
+                    if (!senderInput.value.trim()) {
+                      senderInput.focus();
+                      return 'Enter your name or roll number first, then click Retry.';
+                    }
+                    return '';
+                  },
+                  buildRequest: function (file) {
+                    var fd = new FormData();
+                    fd.append('sender_name', senderInput.value.trim());
+                    fd.append('file', file);
+                    return { url: '/api/request/' + encodeURIComponent(CODE) + '/upload', body: fd };
+                  },
+                  onFileSuccess: function (file, data) {
+                    statusEl.textContent = 'Delivered privately: ' + file.name;
+                    saveReceipt({
+                      filename: (data && data.filename) || file.name,
+                      size: (data && data.size) || file.size,
+                      createdAt: (data && data.created_at) || new Date().toISOString()
+                    });
+                  }
+                });
+              }
+            })();
             </script>
             {% endif %}
         </section>

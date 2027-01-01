@@ -9,6 +9,9 @@
     <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/favicon-upload.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/multi-upload.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/my-history.js') }}"></script>
     <script src="{{ url_for('static', filename='js/singularity-portal.js') }}" defer></script>
 </head>
 <body class="dark">
@@ -25,38 +28,48 @@
             {% if not room_code %}
             <div style="display:grid;gap:14px;">
                 <button type="button" id="createRoomBtn" class="btn-primary elory-pill-cta">Create New Live Room</button>
-                <form id="joinRoomForm" style="display:flex;gap:8px;margin-top:6px;">
+                <form id="joinRoomForm" class="room-join-form">
                     <input type="text" id="joinRoomInput" class="field-input" placeholder="Enter room code (e.g. A4F92C8K)" maxlength="12" pattern="[A-Za-z0-9]{4,12}" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off">
                     <button type="submit" class="btn-secondary" style="white-space:nowrap;">Join Room</button>
                 </form>
             </div>
-            <div id="savedRoomsWrap" style="margin-top:24px;" hidden>
-                <h2 style="font-family:var(--font-mono);font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--text-muted);margin:0 0 10px;">Paired Devices / Recent Rooms</h2>
-                <div id="savedRoomsList" style="display:grid;gap:8px;"></div>
-            </div>
+            <div id="mySpacesHistory" class="history-section" hidden></div>
             {% else %}
-            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;padding:16px;border:1px solid var(--border-subtle);border-radius:var(--radius-md);background:var(--bg-canvas);margin-bottom:20px;">
-                <div>
-                    <span style="display:block;font-family:var(--font-mono);font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.08em;">Active Room Code</span>
-                    <strong id="activeRoomCode" style="font-family:var(--font-mono);font-size:28px;letter-spacing:0.16em;">{{ room_code }}</strong>
-                    <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
-                        <button type="button" id="copyRoomLinkBtn" class="btn-secondary" style="min-height:34px;font-size:12px;">Copy Pair Link</button>
-                        <a href="/room" class="btn-secondary" style="min-height:34px;font-size:12px;">Switch Room</a>
+            <div class="room-header-card">
+                <div class="room-header-info">
+                    <span class="room-eyebrow-label">Active Room Code</span>
+                    <strong id="activeRoomCode" class="room-code-display">{{ room_code }}</strong>
+                    <p id="roomCountdown" class="room-countdown">Expires in ~60m</p>
+                    <div class="room-header-actions">
+                        <button type="button" id="copyRoomCodeBtn" class="result-btn-primary" style="min-height:36px;padding:0 14px;font-size:12.5px;">Copy Code</button>
+                        <button type="button" id="copyRoomLinkBtn" class="result-btn-secondary" style="min-height:36px;padding:0 14px;font-size:12.5px;">Copy Link</button>
+                        <a href="/room" id="leaveRoomBtn" class="result-btn-secondary" style="min-height:36px;padding:0 14px;font-size:12.5px;">Leave Room</a>
                     </div>
                 </div>
-                <img src="/qr/room/{{ room_code }}" alt="Scan to pair phone with room {{ room_code }}" class="qr-code" style="width:124px;margin:0;">
+                <div class="share-card-qr">
+                    <div class="share-qr-frame">
+                        <img src="/qr/room/{{ room_code }}" alt="Scan to pair phone with room {{ room_code }}" class="qr-inline" style="width:128px;height:128px;">
+                    </div>
+                    <span class="share-qr-caption">Scan to pair</span>
+                </div>
             </div>
 
-            <form id="roomSendForm" style="display:grid;gap:10px;margin-bottom:20px;">
-                <div style="display:flex;gap:8px;">
-                    <input type="text" id="deviceNameInput" class="field-input" style="max-width:190px;" placeholder="Device name (e.g. MacBook)" maxlength="40">
-                    <label class="btn-secondary" style="cursor:pointer;min-height:42px;white-space:nowrap;">
-                        + Send File
-                        <input type="file" id="roomFileInput" hidden>
-                    </label>
-                </div>
-                <textarea id="roomTextInput" placeholder="Paste text, code, or a link (Ctrl+Enter / ⌘Enter to send)..." style="width:100%;min-height:92px;padding:12px;border-radius:var(--radius-md);border:1px solid var(--border-strong);background:var(--bg-canvas);color:var(--text-primary);font-family:var(--font-mono);font-size:13.5px;"></textarea>
-                <button type="submit" class="btn-primary elory-pill-cta">Send to Paired Devices</button>
+            <div class="room-device-row">
+                <label for="deviceNameInput" class="visually-hidden">Device name</label>
+                <input type="text" id="deviceNameInput" class="field-input" placeholder="Device name (e.g. MacBook)" maxlength="40">
+                <button type="button" id="clearRoomBtn" class="result-secondary-link" style="white-space:nowrap;">Clear Room</button>
+            </div>
+
+            <label for="roomFileInput" id="roomDropzone" class="mq-dropzone">
+                <strong>Drop files, click to pick multiple, or Ctrl+V / ⌘V to paste</strong>
+                <small>Up to 100 MB per file · 500 MB total per room</small>
+                <input type="file" id="roomFileInput" multiple hidden>
+            </label>
+            <div id="roomUploadQueue" class="mq-list"></div>
+
+            <form id="roomSendForm" style="display:grid;gap:10px;margin:16px 0 20px;">
+                <textarea id="roomTextInput" placeholder="Paste text, code, or a link (Ctrl+Enter / ⌘Enter to send)..." style="width:100%;min-height:84px;padding:12px;border-radius:var(--radius-md);border:1px solid var(--border-strong);background:var(--bg-canvas);color:var(--text-primary);font-family:var(--font-mono);font-size:13.5px;"></textarea>
+                <button type="submit" class="btn-primary elory-pill-cta">Send Text to Paired Devices</button>
             </form>
 
             <p id="roomStatus" class="notice" role="status" aria-live="polite" style="margin-bottom:14px;">Connected · syncing automatically</p>
@@ -69,48 +82,26 @@
     <script>
     (function () {
       var ROOM_CODE = {{ room_code | tojson }};
-      var STORAGE_KEY = 'alienx_paired_rooms';
-
-      function loadSavedRooms() {
-        try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch (_) { return []; }
-      }
-      function saveRoom(code) {
-        if (!code) return;
-        var list = loadSavedRooms().filter(function (c) { return c !== code; });
-        list.unshift(code);
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(0, 6))); } catch (_) {}
-      }
+      var spacesEl = document.getElementById('mySpacesHistory');
 
       if (!ROOM_CODE) {
-        var saved = loadSavedRooms();
-        if (saved.length) {
-          var wrap = document.getElementById('savedRoomsWrap');
-          var listEl = document.getElementById('savedRoomsList');
-          wrap.hidden = false;
-          saved.forEach(function (c) {
-            var a = document.createElement('a');
-            a.href = '/room/' + encodeURIComponent(c);
-            a.className = 'receive-card';
-            var left = document.createElement('div');
-            var strong = document.createElement('strong');
-            strong.style.cssText = 'font-family:var(--font-mono);letter-spacing:0.12em;';
-            strong.textContent = c;
-            var small = document.createElement('small');
-            small.textContent = 'Paired Live Room · Click to reconnect';
-            left.appendChild(strong);
-            left.appendChild(small);
-            var arrow = document.createElement('span');
-            arrow.className = 'receive-arrow';
-            arrow.textContent = '→';
-            a.appendChild(left);
-            a.appendChild(arrow);
-            listEl.appendChild(a);
-          });
+        if (window.AlienXSpacesHistory && spacesEl) {
+          window.AlienXSpacesHistory.render(spacesEl);
         }
         document.getElementById('createRoomBtn').addEventListener('click', function () {
           fetch('/api/room/create', { method: 'POST' })
             .then(function (r) { return r.json(); })
-            .then(function (d) { if (d.code) window.location.href = '/room/' + d.code; });
+            .then(function (d) {
+              if (!d.code) return;
+              if (window.AlienXSpacesHistory) {
+                window.AlienXSpacesHistory.save({
+                  kind: 'room', code: d.code, name: 'Room ' + d.code,
+                  url: d.url || (window.location.origin + '/room/' + d.code),
+                  isManage: false, expiresAt: d.expires || new Date(Date.now() + 3600000).toISOString()
+                });
+              }
+              window.location.href = '/room/' + d.code;
+            });
         });
         document.getElementById('joinRoomForm').addEventListener('submit', function (e) {
           e.preventDefault();
@@ -120,79 +111,133 @@
         return;
       }
 
-      saveRoom(ROOM_CODE);
+      if (window.AlienXSpacesHistory) {
+        window.AlienXSpacesHistory.save({
+          kind: 'room', code: ROOM_CODE, name: 'Room ' + ROOM_CODE,
+          url: window.location.origin + '/room/' + ROOM_CODE,
+          isManage: false, expiresAt: new Date(Date.now() + 3600000).toISOString()
+        });
+      }
+
       var devInput = document.getElementById('deviceNameInput');
       devInput.value = localStorage.getItem('alienx_device_name') || (/Mobile|Android|iPhone/i.test(navigator.userAgent) ? 'Phone' : 'MacBook');
       devInput.addEventListener('change', function () {
         try { localStorage.setItem('alienx_device_name', devInput.value.trim() || 'Device'); } catch (_) {}
       });
 
+      document.getElementById('copyRoomCodeBtn').addEventListener('click', function () {
+        var btn = this;
+        if (!navigator.clipboard) return;
+        navigator.clipboard.writeText(ROOM_CODE).then(function () {
+          btn.textContent = 'Copied';
+          setTimeout(function () { btn.textContent = 'Copy Code'; }, 1500);
+        });
+      });
+
       document.getElementById('copyRoomLinkBtn').addEventListener('click', function () {
+        var btn = this;
         if (!navigator.clipboard) return;
         navigator.clipboard.writeText(window.location.href).then(function () {
-          var btn = document.getElementById('copyRoomLinkBtn');
-          btn.textContent = 'Copied Link';
-          setTimeout(function () { btn.textContent = 'Copy Pair Link'; }, 1500);
+          btn.textContent = 'Copied';
+          setTimeout(function () { btn.textContent = 'Copy Link'; }, 1500);
         });
       });
 
       var feed = document.getElementById('roomFeed');
       var statusEl = document.getElementById('roomStatus');
+      var countdownEl = document.getElementById('roomCountdown');
+      var roomExpiresMs = Date.now() + 3600000;
       var lastSignature = '';
+
+      function updateCountdown() {
+        var diff = roomExpiresMs - Date.now();
+        if (diff <= 0) {
+          countdownEl.textContent = 'Room expired';
+          return;
+        }
+        var mins = Math.floor(diff / 60000);
+        var secs = Math.floor((diff % 60000) / 1000);
+        countdownEl.textContent = 'Expires in ' + mins + 'm ' + (secs < 10 ? '0' : '') + secs + 's';
+      }
+      updateCountdown();
+      setInterval(updateCountdown, 1000);
+
+      function fmtTime(iso) {
+        var d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return '';
+        return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+      }
 
       function renderItems(items) {
         var sig = items.map(function (i) { return i.id; }).join(',');
         if (sig === lastSignature) return;
         lastSignature = sig;
-        feed.textContent = '';
+        feed.replaceChildren();
         if (!items.length) {
           var empty = document.createElement('p');
           empty.className = 'notice';
-          empty.textContent = 'No items yet. Paste text or drop a file above — it will appear on your paired device instantly.';
+          empty.textContent = 'No items yet. Paste text or drop files above — they appear on paired devices automatically.';
           feed.appendChild(empty);
           return;
         }
         items.forEach(function (item) {
           var card = document.createElement('div');
-          card.style.cssText = 'padding:14px 16px;border:1px solid var(--border-subtle);border-radius:var(--radius-md);background:var(--bg-canvas);';
+          card.className = 'room-feed-card';
           var head = document.createElement('div');
-          head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);';
+          head.className = 'room-feed-head';
           var who = document.createElement('span');
-          who.textContent = item.sender + ' · ' + item.kind.toUpperCase();
-          head.appendChild(who);
+          who.textContent = item.sender + ' · ' + item.kind.toUpperCase() + (item.created_at ? ' · ' + fmtTime(item.created_at) : '');
+          var delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'mq-btn mq-btn-remove';
+          delBtn.textContent = 'Delete';
+          delBtn.addEventListener('click', function () {
+            fetch('/api/room/' + encodeURIComponent(ROOM_CODE) + '/items/' + encodeURIComponent(item.id), { method: 'DELETE' })
+              .then(function () { lastSignature = ''; poll(); });
+          });
+          head.append(who, delBtn);
           card.appendChild(head);
 
           if (item.kind === 'text') {
             var pre = document.createElement('pre');
-            pre.style.cssText = 'margin:0 0 10px;white-space:pre-wrap;word-break:break-word;font-family:var(--font-mono);font-size:13px;color:var(--text-primary);';
+            pre.className = 'room-feed-text';
             pre.textContent = item.content || '';
             card.appendChild(pre);
             var cbtn = document.createElement('button');
             cbtn.type = 'button';
-            cbtn.className = 'btn-secondary';
-            cbtn.style.cssText = 'min-height:32px;font-size:12px;';
+            cbtn.className = 'result-secondary-link';
             cbtn.textContent = 'Copy Text';
             cbtn.addEventListener('click', function () {
-              navigator.clipboard && navigator.clipboard.writeText(item.content || '');
+              if (navigator.clipboard) navigator.clipboard.writeText(item.content || '');
               cbtn.textContent = 'Copied';
               setTimeout(function () { cbtn.textContent = 'Copy Text'; }, 1200);
             });
             card.appendChild(cbtn);
           } else {
             var title = document.createElement('p');
-            title.style.cssText = 'margin:0 0 10px;font-weight:600;font-size:14px;';
+            title.style.cssText = 'margin:0 0 10px;font-weight:600;font-size:14px;word-break:break-word;';
             title.textContent = item.name;
             card.appendChild(title);
             var dl = document.createElement('a');
             dl.href = item.download_url || item.share_url || '#';
-            dl.className = 'btn-secondary';
-            dl.style.cssText = 'min-height:34px;font-size:12px;margin-right:8px;';
+            dl.className = 'result-secondary-link';
             dl.textContent = 'Download File';
             card.appendChild(dl);
           }
           feed.appendChild(card);
         });
       }
+
+      document.getElementById('clearRoomBtn').addEventListener('click', function () {
+        if (!window.confirm('Clear all items in this Live Room?')) return;
+        fetch('/api/room/' + encodeURIComponent(ROOM_CODE) + '/clear', { method: 'POST' })
+          .then(function (r) { return r.json(); })
+          .then(function () {
+            statusEl.textContent = 'Room cleared';
+            lastSignature = '';
+            poll();
+          });
+      });
 
       var BASE_POLL_MS = 2000;
       var MAX_POLL_MS = 30000;
@@ -229,7 +274,20 @@
             pollDelay = BASE_POLL_MS;
             return r.json();
           })
-          .then(function (d) { if (d && Array.isArray(d.items)) renderItems(d.items); })
+          .then(function (d) {
+            if (d && d.expires) {
+              var t = new Date(d.expires).getTime();
+              if (!Number.isNaN(t)) roomExpiresMs = t;
+              if (window.AlienXSpacesHistory) {
+                window.AlienXSpacesHistory.save({
+                  kind: 'room', code: ROOM_CODE, name: 'Room ' + ROOM_CODE,
+                  url: window.location.origin + '/room/' + ROOM_CODE,
+                  isManage: false, expiresAt: d.expires
+                });
+              }
+            }
+            if (d && Array.isArray(d.items)) renderItems(d.items);
+          })
           .catch(function () { pollDelay = Math.min(MAX_POLL_MS, pollDelay * 2); })
           .finally(function () { schedulePoll(pollDelay); });
       }
@@ -257,33 +315,40 @@
             textEl.value = '';
             statusEl.textContent = 'Sent · synced to paired devices';
             pollDelay = BASE_POLL_MS;
+            lastSignature = '';
             poll();
           })
           .catch(function (err) { statusEl.textContent = err.message || 'Send failed'; });
       });
 
-      document.getElementById('roomFileInput').addEventListener('change', function (e) {
-        var f = e.target.files && e.target.files[0];
-        if (!f) return;
-        if (f.size > 100 * 1000 * 1000) {
-          statusEl.textContent = 'File exceeds the 100 MB Live Room per-file limit.';
-          e.target.value = '';
-          return;
+      document.getElementById('roomTextInput').addEventListener('keydown', function (e) {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+          e.preventDefault();
+          document.getElementById('roomSendForm').requestSubmit();
         }
-        statusEl.textContent = 'Uploading ' + f.name + '...';
-        var fd = new FormData();
-        fd.append('sender', devInput.value.trim() || 'Device');
-        fd.append('file', f);
-        fetch('/api/room/' + encodeURIComponent(ROOM_CODE) + '/upload', { method: 'POST', body: fd })
-          .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || 'Upload failed'); return d; }); })
-          .then(function () {
+      });
+
+      if (window.AlienXMultiUpload) {
+        window.AlienXMultiUpload.attach({
+          dropzone: document.getElementById('roomDropzone'),
+          input: document.getElementById('roomFileInput'),
+          listEl: document.getElementById('roomUploadQueue'),
+          maxBytes: 100 * 1000 * 1000,
+          autoStart: true,
+          buildRequest: function (file) {
+            var fd = new FormData();
+            fd.append('sender', devInput.value.trim() || 'Device');
+            fd.append('file', file);
+            return { url: '/api/room/' + encodeURIComponent(ROOM_CODE) + '/upload', body: fd };
+          },
+          onFileSuccess: function () {
             statusEl.textContent = 'File shared to room';
-            e.target.value = '';
+            lastSignature = '';
             pollDelay = BASE_POLL_MS;
             poll();
-          })
-          .catch(function (err) { statusEl.textContent = err.message || 'Upload failed'; e.target.value = ''; });
-      });
+          }
+        });
+      }
 
       poll();
     })();

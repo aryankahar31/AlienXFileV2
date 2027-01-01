@@ -9,6 +9,8 @@
     <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/favicon-upload.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/my-history.js') }}"></script>
     <script src="{{ url_for('static', filename='js/singularity-portal.js') }}" defer></script>
 </head>
 <body class="dark">
@@ -45,49 +47,71 @@
             <div id="reqCreated" hidden style="margin-top:24px;padding:20px;border:1px solid var(--border-strong);border-radius:var(--radius-md);background:var(--bg-canvas);">
                 <h2 style="margin:0 0 12px;font-family:var(--font-display);font-size:1.15rem;">Request link ready</h2>
                 <p class="notice" style="margin-bottom:6px;"><strong>Share this upload link with submitters:</strong></p>
-                <div style="display:flex;gap:8px;margin-bottom:16px;">
+                <div class="room-join-form" style="margin-bottom:16px;">
                     <input type="text" id="reqUploadUrl" class="field-input" readonly>
-                    <button type="button" id="copyUploadUrl" class="btn-secondary">Copy</button>
+                    <button type="button" id="copyUploadUrl" class="result-btn-secondary" style="min-height:38px;">Copy</button>
                 </div>
-                <p class="notice" style="margin-bottom:6px;"><strong>Bookmark your private collector dashboard (keep secret):</strong></p>
-                <div style="display:flex;gap:8px;margin-bottom:16px;">
+                <p class="notice" style="margin-bottom:6px;"><strong>Private collector manage link (keep secret):</strong></p>
+                <div class="room-join-form" style="margin-bottom:16px;">
                     <input type="text" id="reqManageUrl" class="field-input" readonly>
-                    <a id="openManageUrl" href="#" class="btn-secondary" style="white-space:nowrap;">Open Inbox</a>
+                    <a id="openManageUrl" href="#" class="result-btn-primary" style="min-height:38px;">Open Inbox</a>
                 </div>
-                <img id="reqQrImg" src="" alt="QR code for file request" class="qr-code" style="width:160px;">
+                <div class="share-qr-frame" style="display:inline-block;">
+                    <img id="reqQrImg" src="" alt="QR code for file request" class="qr-inline" style="width:152px;height:152px;">
+                </div>
             </div>
+
+            <div id="mySpacesHistory" class="history-section" hidden></div>
         </section>
     </main>
 
     <script>
-    document.getElementById('createRequestForm').addEventListener('submit', function (e) {
-      e.preventDefault();
-      fetch('/api/request/create', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: document.getElementById('reqTitle').value.trim(),
-          description: document.getElementById('reqDesc').value.trim(),
-          expire: document.getElementById('reqExpire').value
-        })
-      })
-      .then(function (r) { return r.json(); })
-      .then(function (d) {
-        if (!d.upload_url) return;
-        document.getElementById('reqUploadUrl').value = d.upload_url;
-        document.getElementById('reqManageUrl').value = d.manage_url;
-        document.getElementById('openManageUrl').href = d.manage_url;
-        document.getElementById('reqQrImg').src = d.qr_url;
-        document.getElementById('reqCreated').hidden = false;
-      });
-    });
-    document.getElementById('copyUploadUrl').addEventListener('click', function () {
-      var v = document.getElementById('reqUploadUrl').value;
-      if (navigator.clipboard && v) {
-        navigator.clipboard.writeText(v);
-        this.textContent = 'Copied';
+    (function () {
+      var spacesEl = document.getElementById('mySpacesHistory');
+      if (window.AlienXSpacesHistory && spacesEl) {
+        window.AlienXSpacesHistory.render(spacesEl);
       }
-    });
+
+      document.getElementById('createRequestForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        fetch('/api/request/create', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: document.getElementById('reqTitle').value.trim(),
+            description: document.getElementById('reqDesc').value.trim(),
+            expire: document.getElementById('reqExpire').value
+          })
+        })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!d.upload_url) return;
+          document.getElementById('reqUploadUrl').value = d.upload_url;
+          document.getElementById('reqManageUrl').value = d.manage_url;
+          document.getElementById('openManageUrl').href = d.manage_url;
+          document.getElementById('reqQrImg').src = d.qr_url;
+          document.getElementById('reqCreated').hidden = false;
+          if (window.AlienXSpacesHistory) {
+            window.AlienXSpacesHistory.save({
+              kind: 'request', code: d.code, name: d.title || d.code,
+              url: d.manage_url, isManage: true, expiresAt: d.expires
+            });
+            window.AlienXSpacesHistory.render(spacesEl);
+          }
+        });
+      });
+
+      document.getElementById('copyUploadUrl').addEventListener('click', function () {
+        var btn = this;
+        var v = document.getElementById('reqUploadUrl').value;
+        if (navigator.clipboard && v) {
+          navigator.clipboard.writeText(v).then(function () {
+            btn.textContent = 'Copied';
+            setTimeout(function () { btn.textContent = 'Copy'; }, 1500);
+          });
+        }
+      });
+    })();
     </script>
 </body>
 </html>

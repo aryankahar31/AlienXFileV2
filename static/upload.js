@@ -884,6 +884,7 @@ form.addEventListener("submit", async event => {
     }
     busy = true;
     cancelled = false;
+    if (window.AlienXFavicon) window.AlienXFavicon.setUploading(true);
     controls.disabled = true;
     cancel.disabled = false;
     cancel.hidden = false;
@@ -903,10 +904,37 @@ form.addEventListener("submit", async event => {
     let completed = 0;
     let failures = 0;
     const allKeys = [];
-    const addError = message => {
-        const item = document.createElement("p");
+    const addError = (message, retryFile) => {
+        const item = document.createElement("div");
         item.className = "upload-item error-item";
-        item.textContent = message;
+        const msgSpan = document.createElement("span");
+        msgSpan.textContent = message;
+        item.append(msgSpan);
+        const btnRow = document.createElement("div");
+        btnRow.className = "mq-item-actions";
+        btnRow.style.marginTop = "8px";
+        if (retryFile) {
+            const retryBtn = document.createElement("button");
+            retryBtn.type = "button";
+            retryBtn.className = "mq-btn";
+            retryBtn.textContent = "Retry";
+            retryBtn.addEventListener("click", () => {
+                const dt = new DataTransfer();
+                dt.items.add(retryFile);
+                fileInput.files = dt.files;
+                updateFiles();
+                form.hidden = false;
+                form.requestSubmit();
+            });
+            btnRow.append(retryBtn);
+        }
+        const rmBtn = document.createElement("button");
+        rmBtn.type = "button";
+        rmBtn.className = "mq-btn mq-btn-remove";
+        rmBtn.textContent = "Remove";
+        rmBtn.addEventListener("click", () => item.remove());
+        btnRow.append(rmBtn);
+        item.append(btnRow);
         batch.append(item);
         failures++;
     };
@@ -1132,7 +1160,7 @@ form.addEventListener("submit", async event => {
                     else if (saveResponse.success !== true && !errors.length) addError(`${name}: The server reported a failure; any completed uploads are shown above.`);
                 }
             } catch (error) {
-                addError(`${name}: ${error.message}`);
+                addError(`${name}: ${error.message}`, file || null);
             } finally {
                 activeRequest = null;
             }
@@ -1147,6 +1175,7 @@ form.addEventListener("submit", async event => {
         batch.className = `result-batch ${completed ? (failures ? "warning" : "success") : "error"}`;
         status.textContent = summary.textContent;
         busy = false;
+        if (window.AlienXFavicon) window.AlienXFavicon.setUploading(false);
         controls.disabled = false;
         switchMode();
         progress.hidden = true;
@@ -1195,4 +1224,7 @@ form.addEventListener("submit", async event => {
 switchMode();
 updateFiles();
 renderHistory();
+if (window.AlienXSpacesHistory) {
+    window.AlienXSpacesHistory.render(document.getElementById("mySpacesHistory"));
+}
 controls.disabled = false;
