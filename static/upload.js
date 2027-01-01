@@ -558,8 +558,42 @@ function showBulkDownloadButton(keys) {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-// renderUpload — enhanced with file type icons (Feature 10)
+// renderUpload — Code-first monochrome share completion card
 // ══════════════════════════════════════════════════════════════════════════════
+function formatDisplayCode(code) {
+    const raw = String(code || "").trim();
+    if (raw.length === 8) return `${raw.slice(0, 4)} ${raw.slice(4)}`;
+    if (raw.length > 6 && raw.length % 2 === 0) {
+        const half = raw.length / 2;
+        return `${raw.slice(0, half)} ${raw.slice(half)}`;
+    }
+    return raw;
+}
+
+function copyValueWithFallback(item, value, onCopied) {
+    const showFallback = () => {
+        status.textContent = "Clipboard unavailable. Select and copy below.";
+        let fallback = item.querySelector(".copy-fallback");
+        if (!fallback) {
+            fallback = document.createElement("input");
+            fallback.className = "copy-fallback";
+            fallback.readOnly = true;
+            fallback.setAttribute("aria-label", "Select and copy share value");
+            item.append(fallback);
+        }
+        fallback.value = value;
+        fallback.focus();
+        fallback.select();
+    };
+    if (!navigator.clipboard || !navigator.clipboard.writeText) {
+        showFallback();
+        return;
+    }
+    navigator.clipboard.writeText(value).then(() => {
+        if (onCopied) onCopied();
+    }).catch(showFallback);
+}
+
 function renderUpload(upload, batch) {
     const pageURL = new URL(upload.page_url);
     const directURL = new URL(upload.link);
@@ -568,92 +602,157 @@ function renderUpload(upload, batch) {
         !/^[A-Za-z0-9]{3,20}$/.test(upload.key) || !Number.isFinite(expires.getTime())) {
         throw new Error("The server returned invalid share details.");
     }
+    const rawKey = String(upload.key);
+    const displayKey = formatDisplayCode(rawKey);
+
     const item = document.createElement("article");
-    item.className = "upload-item";
-    const name = document.createElement("b");
-    name.className = "upload-item-name";
+    item.className = "upload-item share-success-card";
+
+    // Top muted metadata row: filename + expiry
+    const meta = document.createElement("div");
+    meta.className = "share-card-meta";
+
+    const name = document.createElement("span");
+    name.className = "upload-item-name share-card-filename";
     if (upload.name) {
         const iconSpan = document.createElement("span");
         iconSpan.className = "file-type-icon";
         iconSpan.innerHTML = getFileIcon(upload.name);
         iconSpan.setAttribute("aria-hidden", "true");
-        name.append(iconSpan, upload.name);
+        name.append(iconSpan, document.createTextNode(upload.name));
     } else {
         name.textContent = "Shared Text";
     }
-    const codeLine = document.createElement("p");
-    codeLine.className = "key-line";
-    codeLine.textContent = `Code: ${upload.key}`;
+
+    const expiryLine = document.createElement("span");
+    expiryLine.className = "share-card-expiry";
+    const time = document.createElement("time");
+    time.dateTime = expires.toISOString();
+    time.textContent = expires.toLocaleString(undefined, {
+        month: "short", day: "numeric", hour: "numeric", minute: "2-digit"
+    });
+    expiryLine.append("Expires ", time);
+    meta.append(name, expiryLine);
+
+    // Main 2-column body: huge code + actions on left, open QR beside it (below on mobile)
+    const body = document.createElement("div");
+    body.className = "share-card-body";
+
+    const mainCol = document.createElement("div");
+    mainCol.className = "share-card-main";
+
+    // Centered tap-to-copy huge code box
+    const codeBox = document.createElement("button");
+    codeBox.type = "button";
+    codeBox.className = "share-code-box";
+    codeBox.setAttribute("aria-label", `Copy share code ${rawKey}`);
+    const codeText = document.createElement("span");
+    codeText.className = "share-code-value";
+    codeText.textContent = displayKey;
+    const codeHint = document.createElement("span");
+    codeHint.className = "share-code-hint";
+    codeHint.textContent = "Tap code to copy";
+    codeBox.append(codeText, codeHint);
+
+    let codeHintTimer = null;
+    const flashCodeCopied = () => {
+        codeHint.textContent = "Copied";
+        codeBox.classList.add("is-copied");
+        status.textContent = `Code ${rawKey} copied.`;
+        clearTimeout(codeHintTimer);
+        codeHintTimer = setTimeout(() => {
+            codeHint.textContent = "Tap code to copy";
+            codeBox.classList.remove("is-copied");
+        }, 1800);
+    };
+    codeBox.addEventListener("click", () => {
+        copyValueWithFallback(item, rawKey, flashCodeCopied);
+    });
+
+    // Primary & secondary actions row
+    const actions = document.createElement("div");
+    actions.className = "share-card-actions";
+
+    const copyCodeBtn = document.createElement("button");
+    copyCodeBtn.type = "button";
+    copyCodeBtn.className = "result-btn-primary copy-btn";
+    copyCodeBtn.textContent = "Copy Code";
+    let copyCodeTimer = null;
+    copyCodeBtn.addEventListener("click", () => {
+        copyValueWithFallback(item, rawKey, () => {
+            copyCodeBtn.textContent = "Copied";
+            flashCodeCopied();
+            clearTimeout(copyCodeTimer);
+            copyCodeTimer = setTimeout(() => { copyCodeBtn.textContent = "Copy Code"; }, 1800);
+        });
+    });
+
+    const copyLinkBtn = document.createElement("button");
+    copyLinkBtn.type = "button";
+    copyLinkBtn.className = "result-btn-secondary copy-btn";
+    copyLinkBtn.textContent = "Copy Link";
+    let copyLinkTimer = null;
+    copyLinkBtn.addEventListener("click", () => {
+        copyValueWithFallback(item, pageURL.href, () => {
+            copyLinkBtn.textContent = "Copied";
+            status.textContent = "Share link copied.";
+            clearTimeout(copyLinkTimer);
+            copyLinkTimer = setTimeout(() => { copyLinkBtn.textContent = "Copy Link"; }, 1800);
+        });
+    });
+
+    const waLink = document.createElement("a");
+    waLink.className = "result-btn-secondary result-link-btn share-wa-btn";
+    waLink.href = `https://wa.me/?text=${encodeURIComponent(`Receive on AlienXFile (Code: ${rawKey}): ${pageURL.href}`)}`;
+    waLink.target = "_blank";
+    waLink.rel = "noopener noreferrer";
+    waLink.textContent = "Share on WhatsApp";
+
+    actions.append(copyCodeBtn, copyLinkBtn, waLink);
+    mainCol.append(codeBox, actions);
+
+    // Always-open QR code beside the code (stacks below on mobile)
+    const qrCol = document.createElement("div");
+    qrCol.className = "share-card-qr";
+    const qrFrame = document.createElement("div");
+    qrFrame.className = "share-qr-frame";
+    const qrImg = document.createElement("img");
+    qrImg.src = `/qr/${encodeURIComponent(rawKey)}`;
+    qrImg.alt = `QR code for ${rawKey}`;
+    qrImg.width = 160;
+    qrImg.height = 160;
+    qrImg.className = "qr-inline";
+    qrFrame.append(qrImg);
+    const qrCaption = document.createElement("span");
+    qrCaption.className = "share-qr-caption";
+    qrCaption.textContent = "Scan on phone";
+    qrCol.append(qrFrame, qrCaption);
+
+    body.append(mainCol, qrCol);
+
+    // Secondary spaced links footer: Preview / Details / Direct Link (+ ZIP for multi-file unencrypted folder)
     const links = document.createElement("div");
     links.className = "result-links";
     const batchFiles = Array.isArray(upload.files) ? upload.files : [];
-    // The server cannot build a ZIP for a password-protected share; the
-    // recipient unlocks on the share page and the browser builds it there.
     if (upload.type === "folder" && batchFiles.length > 1 && !upload.is_encrypted) {
         const zipLink = document.createElement("a");
-        zipLink.className = "bulk-download-btn";
-        zipLink.href = `/download-folder-zip/${upload.key}`;
+        zipLink.className = "result-secondary-link bulk-download-btn";
+        zipLink.href = `/download-folder-zip/${rawKey}`;
         zipLink.textContent = `Download All as ZIP (${batchFiles.length} files)`;
         zipLink.setAttribute("aria-label", `Download all ${batchFiles.length} files as one ZIP archive`);
         links.append(zipLink);
     }
-    for (const [label, value] of [["Copy Code", String(upload.key)], ["Copy Link", pageURL.href]]) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "copy-btn";
-        button.textContent = label;
-        button.addEventListener("click", async () => {
-            try {
-                await navigator.clipboard.writeText(value);
-                status.textContent = `${label === "Copy Code" ? "Code" : "Details link"} copied.`;
-            } catch {
-                status.textContent = "Clipboard unavailable. Select and copy the code or link below.";
-                let fallback = item.querySelector(".copy-fallback");
-                if (!fallback) {
-                    fallback = document.createElement("input");
-                    fallback.className = "copy-fallback";
-                    fallback.readOnly = true;
-                    fallback.setAttribute("aria-label", "Select and copy share value");
-                    item.append(fallback);
-                }
-                fallback.value = value;
-                fallback.focus();
-                fallback.select();
-            }
-        });
-        codeLine.append(button);
-    }
-    for (const [label, url] of [["Preview", pageURL], ["Details Page", pageURL], ["Direct Link", directURL]]) {
+    for (const [label, url] of [["Preview", pageURL], ["Details", pageURL], ["Direct Link", directURL]]) {
         const link = document.createElement("a");
+        link.className = "result-secondary-link" + (label === "Preview" ? " preview-link" : "");
         link.textContent = label;
         link.href = url.href;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
-        if (label === "Preview") link.className = "preview-link";
         links.append(link);
     }
-    const qrDetails = document.createElement("details");
-    qrDetails.className = "qr-details";
-    const qrSummary = document.createElement("summary");
-    qrSummary.textContent = "Show QR Code";
-    const qrImg = document.createElement("img");
-    qrImg.src = `/qr/${upload.key}`;
-    qrImg.alt = `QR code for ${upload.key}`;
-    qrImg.loading = "lazy";
-    qrImg.width = 200;
-    qrImg.height = 200;
-    qrImg.className = "qr-inline";
-    qrDetails.append(qrSummary, qrImg);
-    links.append(qrDetails);
-    const expiryLine = document.createElement("p");
-    const time = document.createElement("time");
-    time.dateTime = expires.toISOString();
-    time.textContent = expires.toLocaleString(undefined, {
-        year: "numeric", month: "long", day: "numeric", hour: "numeric",
-        minute: "2-digit", second: "2-digit", timeZoneName: "short"
-    });
-    expiryLine.append("Expires (your local time): ", time);
-    item.append(name, codeLine, expiryLine, links);
+
+    item.append(meta, body, links);
     batch.append(item);
 }
 
@@ -792,10 +891,15 @@ form.addEventListener("submit", async event => {
     progress.hidden = false;
     result.hidden = false;
     const batch = document.createElement("section");
+    batch.className = "result-batch";
+    const batchHead = document.createElement("div");
+    batchHead.className = "result-batch-head";
     const summary = document.createElement("h3");
+    summary.className = "result-batch-summary";
     summary.textContent = "Uploading...";
-    batch.append(summary);
-    result.append(batch);
+    batchHead.append(summary);
+    batch.append(batchHead);
+    result.replaceChildren(batch);
     let completed = 0;
     let failures = 0;
     const allKeys = [];
@@ -1035,8 +1139,12 @@ form.addEventListener("submit", async event => {
         }
         }
     } finally {
-        summary.textContent = `${completed} uploaded; ${failures} error(s).${cancelled ? " Queue cancelled. The server might already finish the active item." : ""}`;
-        batch.className = completed ? (failures ? "warning" : "success") : "error";
+        if (completed > 0 && failures === 0) {
+            summary.textContent = completed === 1 ? "Share ready" : `${completed} shares ready`;
+        } else {
+            summary.textContent = `${completed} uploaded; ${failures} error(s).${cancelled ? " Queue cancelled. The server might already finish the active item." : ""}`;
+        }
+        batch.className = `result-batch ${completed ? (failures ? "warning" : "success") : "error"}`;
         status.textContent = summary.textContent;
         busy = false;
         controls.disabled = false;
@@ -1044,6 +1152,37 @@ form.addEventListener("submit", async event => {
         progress.hidden = true;
         cancel.hidden = true;
         cancelNotice.hidden = !cancelled;
+        if (completed > 0) {
+            const sendAnotherBtn = document.createElement("button");
+            sendAnotherBtn.type = "button";
+            sendAnotherBtn.id = "sendAnotherBtn";
+            sendAnotherBtn.className = "result-btn-secondary send-another-btn";
+            sendAnotherBtn.textContent = "Send another";
+            sendAnotherBtn.addEventListener("click", () => {
+                form.reset();
+                fileInput.value = "";
+                textInput.value = "";
+                passwordInput.value = "";
+                customKeyInput.value = "";
+                if (burnInput) burnInput.checked = false;
+                updateFiles();
+                switchMode();
+                form.hidden = false;
+                const hud = document.querySelector(".transfer-hud");
+                if (hud) hud.hidden = false;
+                result.hidden = true;
+                result.replaceChildren();
+                status.textContent = "Ready to share.";
+                const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+                form.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest" });
+            });
+            batchHead.append(sendAnotherBtn);
+            form.hidden = true;
+            const hud = document.querySelector(".transfer-hud");
+            if (hud) hud.hidden = true;
+            const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            result.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+        }
         if (cancelled) form.querySelector('button[type="submit"]').focus();
         renderHistory();
         showBulkDownloadButton(allKeys);
