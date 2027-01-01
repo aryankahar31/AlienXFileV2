@@ -157,7 +157,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Commands::Get { code, output } => {
             let url = format!("{base}/download/{code}");
-            let resp = ureq::get(&url).call()?;
+            let resp = match ureq::get(&url).call() {
+                Ok(r) => r,
+                Err(ureq::Error::Status(409, _)) => {
+                    // One-time burn share requires explicit POST confirmation
+                    ureq::post(&url).call()?
+                }
+                Err(e) => return Err(e.into()),
+            };
             let out_path = output.unwrap_or_else(|| PathBuf::from(format!("{code}.download")));
             let mut reader = resp.into_reader();
             let mut out = File::create(&out_path)?;

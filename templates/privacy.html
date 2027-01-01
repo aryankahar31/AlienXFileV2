@@ -13,21 +13,7 @@
     <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
 </head>
 <body class="dark">
-    <header class="site-header">
-        <div class="site-header-inner">
-            <a href="/" class="brand-mark"><span class="brand-emblem" aria-hidden="true">X</span><span>AlienXFile</span><span class="brand-tag">ALIENXCODE</span></a>
-            <nav class="site-nav" aria-label="Primary">
-                <a href="/">Send</a>
-                <a href="/download">Receive</a>
-                <a href="/privacy" aria-current="page">Privacy</a>
-                <a href="/terms">Terms</a>
-                <a href="/support">Support</a>
-            </nav>
-            <div class="nav-actions">
-                <button type="button" class="theme-toggle-btn" id="darkToggle" aria-label="Switch to light theme" aria-pressed="true"><span class="theme-label">Light</span></button>
-            </div>
-        </div>
-    </header>
+    {% set active_nav = 'privacy' %}{% include '_navbar.html' %}
     <div class="narrow-shell">
     <main class="card doc">
         <h1>Privacy Policy</h1>
@@ -54,6 +40,18 @@
                     providers&rdquo;. Website files are up to 1 GB per file.</li>
                 <li><strong>Password-protected shares</strong>: only encrypted content plus a random
                     salt and IV — never your password.</li>
+                <li><strong>Burn-after-download shares</strong>: a one-time flag is stored alongside
+                    the share. Opening the link shows a confirmation step so automated link previews
+                    do not consume it; confirming deletes the share record immediately after delivery
+                    and requests deletion of Vercel Blob storage objects.</li>
+                <li><strong>Live Room (My Devices)</strong>: paired devices share a random room code.
+                    Text snippets and file references posted to a room expire automatically after
+                    1 hour (capped at 50 items and 500 MB per room). Room codes you recently paired
+                    with may be saved locally in your browser (localStorage).</li>
+                <li><strong>Request Files links</strong>: a request stores its title, optional
+                    instructions, expiry, a secret management token for the creator, and metadata for
+                    submitted files (submitter name, filename, size, and share code). Submitters
+                    cannot view other submissions.</li>
             </ul>
 
             <h2>Password protection</h2>

@@ -1038,6 +1038,10 @@ def _tool_get_shared_content(args):
     share_url, download_url = _share_urls(code)
     if _is_encrypted(row):
         return _dump(_protected_payload(code, details, share_url, download_url))
+    db = flask_app.get_db()
+    if flask_app.is_burn_after_download(db, code):
+        if not flask_app.consume_burn_share(db, row):
+            raise ToolError(NOT_FOUND_MESSAGE)
     base = {
         'code': code,
         'type': details['type'],

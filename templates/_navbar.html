@@ -1,0 +1,25 @@
+<header class="site-header{% if transparent_nav %} site-header--transparent{% endif %}">
+    <div class="site-header-inner">
+        <a href="/" class="brand-mark" aria-label="AlienXFile Home">
+            <span class="brand-emblem" aria-hidden="true">X</span>
+            <span>AlienXFile</span>
+        </a>
+
+        <nav class="site-nav" aria-label="Primary">
+            <a href="/"{% if active_nav == 'send' %} aria-current="page"{% endif %}>Send</a>
+            <a href="/download"{% if active_nav == 'receive' %} aria-current="page"{% endif %}>Receive</a>
+            <a href="/room"{% if active_nav == 'room' %} aria-current="page"{% endif %}>Live Room</a>
+            <a href="/request"{% if active_nav == 'request' %} aria-current="page"{% endif %}>Request Files</a>
+            <a href="/privacy"{% if active_nav == 'privacy' %} aria-current="page"{% endif %}>Privacy</a>
+            <a href="/terms"{% if active_nav == 'terms' %} aria-current="page"{% endif %}>Terms</a>
+            <a href="/support"{% if active_nav == 'support' %} aria-current="page"{% endif %}>Support</a>
+        </nav>
+
+        <div class="nav-actions">
+            <a href="/download" class="nav-receive-btn">Receive</a>
+            <button type="button" class="theme-toggle-btn" id="darkToggle" aria-label="Switch to light theme" aria-pressed="true">
+                <span class="theme-label">Light</span>
+            </button>
+        </div>
+    </div>
+</header>

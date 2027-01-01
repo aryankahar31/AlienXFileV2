@@ -13,21 +13,7 @@
     <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
 </head>
 <body class="dark">
-    <header class="site-header">
-        <div class="site-header-inner">
-            <a href="/" class="brand-mark"><span class="brand-emblem" aria-hidden="true">X</span><span>AlienXFile</span><span class="brand-tag">ALIENXCODE</span></a>
-            <nav class="site-nav" aria-label="Primary">
-                <a href="/">Send</a>
-                <a href="/download">Receive</a>
-                <a href="/privacy">Privacy</a>
-                <a href="/terms" aria-current="page">Terms</a>
-                <a href="/support">Support</a>
-            </nav>
-            <div class="nav-actions">
-                <button type="button" class="theme-toggle-btn" id="darkToggle" aria-label="Switch to light theme" aria-pressed="true"><span class="theme-label">Light</span></button>
-            </div>
-        </div>
-    </header>
+    {% set active_nav = 'terms' %}{% include '_navbar.html' %}
     <div class="narrow-shell">
     <main class="card doc">
         <h1>Terms of Service</h1>
@@ -65,7 +51,10 @@
             <p>A share code is not encryption: anyone with the code can read a share that is not
             password-protected. Password protection encrypts content in your browser before it is
             uploaded; the password is never sent to the server, and a lost password cannot be
-            recovered.</p>
+            recovered. Optional burn-after-download shares delete themselves after the first
+            confirmed reveal or download. Live Room codes grant access to items posted in that room
+            until their 1-hour expiry, and Request Files management links grant access to all files
+            submitted to that request — keep those links private.</p>
 
             <h2>5. Age requirement</h2>
             <p>You must be at least <strong>13 years old</strong> to use the service. If you are

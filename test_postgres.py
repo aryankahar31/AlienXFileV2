@@ -108,7 +108,7 @@ with patch('flask_app.time.time', return_value=float(sys.argv[2])), patch(
             with patch('flask_app.secrets.randbelow', side_effect=[7, 8]) as random:
                 response = self.upload('second')
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.get_json()['uploads'][0]['key'], '00008')
+                self.assertEqual(response.get_json()['uploads'][0]['key'], 'AAAAAAAJ')
                 self.assertEqual(random.call_count, 2)
             with patch('flask_app.secrets.randbelow', return_value=7) as random:
                 response = self.upload('overwrite')
@@ -118,9 +118,9 @@ with patch('flask_app.time.time', return_value=float(sys.argv[2])), patch(
                 self.assertEqual(random.call_count, 100)
             db = get_db()
             rows = db.execute('SELECT key, content FROM shares ORDER BY key').fetchall()
-            self.assertEqual(rows, [dict(key='00007', content='original'), dict(key='00008', content='second')])
+            self.assertEqual(rows, [dict(key='AAAAAAAH', content='original'), dict(key='AAAAAAAJ', content='second')])
             with self.assertRaisesRegex(ValueError, 'rollback'), transaction(db):
-                query(db, 'DELETE FROM shares WHERE key = ?', ('00007',))
+                query(db, 'DELETE FROM shares WHERE key = ?', ('AAAAAAAH',))
                 raise ValueError('rollback')
             self.assertEqual(query(db, 'SELECT COUNT(*) AS n FROM shares').fetchone()['n'], 2)
 

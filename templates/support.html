@@ -13,21 +13,7 @@
     <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
 </head>
 <body class="dark">
-    <header class="site-header">
-        <div class="site-header-inner">
-            <a href="/" class="brand-mark"><span class="brand-emblem" aria-hidden="true">X</span><span>AlienXFile</span><span class="brand-tag">ALIENXCODE</span></a>
-            <nav class="site-nav" aria-label="Primary">
-                <a href="/">Send</a>
-                <a href="/download">Receive</a>
-                <a href="/privacy">Privacy</a>
-                <a href="/terms">Terms</a>
-                <a href="/support" aria-current="page">Support</a>
-            </nav>
-            <div class="nav-actions">
-                <button type="button" class="theme-toggle-btn" id="darkToggle" aria-label="Switch to light theme" aria-pressed="true"><span class="theme-label">Light</span></button>
-            </div>
-        </div>
-    </header>
+    {% set active_nav = 'support' %}{% include '_navbar.html' %}
     <div class="narrow-shell">
     <main class="card doc">
         <h1>Support</h1>

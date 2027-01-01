@@ -419,17 +419,24 @@ def client_address():
 @app.before_request
 def limit_requests():
     payload = None
-    if request.endpoint in {'upload', 'upload_folder', 'upload_litterbox'}:
+    if request.endpoint in {'upload', 'upload_folder', 'upload_litterbox',
+                            'features.api_room_create', 'features.api_request_create',
+                            'features.api_request_submit', 'features.share_target'} or (
+        request.endpoint == 'features.api_room_items' and request.method == 'POST'
+    ):
         action, limit = 'upload', app.config['UPLOAD_RATE_LIMIT']
         window = app.config['RATE_WINDOW_SECONDS']
     elif request.endpoint in {'download_details', 'download_direct', 'share_qr',
-                              'bulk_download', 'download_folder_file', 'download_folder_zip',
-                              'download_folder_cipher'} or (
+                              'burn_consume', 'bulk_download', 'download_folder_file',
+                              'download_folder_zip', 'download_folder_cipher',
+                              'features.live_room_page', 'features.api_room_items',
+                              'features.room_qr', 'features.request_drop_page',
+                              'features.request_qr'} or (
         request.endpoint == 'download_page' and request.method == 'POST'
     ):
         action, limit = 'lookup', app.config['LOOKUP_RATE_LIMIT']
         window = app.config['RATE_WINDOW_SECONDS']
-        if request.method == 'POST':
+        if request.method == 'POST' and request.endpoint != 'features.api_room_items':
             request.max_content_length = 4096
     elif request.endpoint == 'preview_file':
         action, limit = 'preview', app.config['PREVIEW_RATE_LIMIT']
@@ -561,13 +568,37 @@ def share_details(row, page=False):
     return result
 
 
+def is_banned_extension(filename):
+    return Path(filename or '').suffix.lower() in banned_exts
+
+
+SHARE_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+SHARE_CODE_LENGTH = 8
+SHARE_CODE_SPACE = len(SHARE_CODE_ALPHABET) ** SHARE_CODE_LENGTH
+
+
+def encode_share_code(value):
+    base = len(SHARE_CODE_ALPHABET)
+    chars = []
+    n = int(value) % SHARE_CODE_SPACE
+    for _ in range(SHARE_CODE_LENGTH):
+        chars.append(SHARE_CODE_ALPHABET[n % base])
+        n //= base
+    return ''.join(reversed(chars))
+
+
+def generate_share_code():
+    """Generate a cryptographically secure 8-char unambiguous code (~40 bits entropy)."""
+    return encode_share_code(secrets.randbelow(SHARE_CODE_SPACE))
+
+
 def save_share(kind, name, size, expires, content=None, url=None, provider=None,
                custom_key=None, salt=None, iv=None, is_encrypted=False, burn_after_download=False):
     db = get_db()
     cleanup_expired(db)
     with transaction(db):
         for _ in range(100):
-            key = custom_key if custom_key else f'{secrets.randbelow(100_000):05d}'
+            key = custom_key if custom_key else generate_share_code()
             inserted = query(db, '''INSERT INTO shares (key, type, name, content, url, size, expires, provider,
                                                         salt, iv, is_encrypted)
                                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1107,7 +1138,8 @@ def preview_file(key):
 
 @app.route('/qr/<key>', endpoint='share_qr')
 @app.route('/share/<key>', endpoint='download_details')
-@app.route('/download/<key>', endpoint='download_direct')
+@app.route('/download/<key>', methods=['GET', 'POST'], endpoint='download_direct')
+@app.route('/burn/<key>', methods=['POST'], endpoint='burn_consume')
 def download_share(key):
     if not re.fullmatch(r'[A-Za-z0-9]{3,20}', key):
         return error_response('Invalid or expired code. Enter a valid code below.', 404)
@@ -1119,12 +1151,50 @@ def download_share(key):
         cleanup_expired(db)
         return error_response('This share has expired. Ask the sender to upload it again.', 410)
     burned = is_burn_after_download(db, key)
-    if request.endpoint == 'download_direct' and row['type'] == 'file':
+    if request.endpoint == 'share_qr':
+        image = _get_qrcode().make(url_for('download_details', key=key, _external=True),
+                                   image_factory=_get_svg_path_image())
+        output = BytesIO()
+        image.save(output)
+        return Response(output.getvalue(), mimetype='image/svg+xml')
+
+    # Never burn on GET (protects against link previewers, bots, and browser prefetch).
+    if burned and request.method == 'GET':
+        if request.endpoint == 'download_direct':
+            # Tell CLI/API callers that explicit POST confirmation is required to burn.
+            resp = app.make_response(render_template(
+                'download.html',
+                share={'key': row['key'], 'name': row['name'], 'type': row['type'],
+                       'size': row['size'], 'expires': datetime.fromtimestamp(row['expires'], timezone.utc).isoformat(),
+                       'storageProvider': row['provider'] if row['type'] == 'file' else None,
+                       'page_url': url_for('download_details', key=row['key'], _external=True),
+                       'link': url_for('download_direct', key=row['key'], _external=True),
+                       'is_encrypted': bool(row['is_encrypted'] if 'is_encrypted' in row.keys() else 0),
+                       'burn_after_download': True, 'burn_pending': True},
+            ))
+            resp.status_code = 409
+            resp.headers['X-Burn-Confirm'] = url_for('download_direct', key=key)
+            return resp
+        share = {
+            'key': row['key'], 'name': row['name'], 'type': row['type'],
+            'size': row['size'], 'expires': datetime.fromtimestamp(row['expires'], timezone.utc).isoformat(),
+            'storageProvider': row['provider'] if row['type'] == 'file' else None,
+            'page_url': url_for('download_details', key=row['key'], _external=True),
+            'link': url_for('download_direct', key=row['key'], _external=True),
+            'is_encrypted': bool(row['is_encrypted'] if 'is_encrypted' in row.keys() else 0),
+            'burn_after_download': True, 'burn_pending': True,
+        }
+        return render_template('download.html', share=share)
+
+    if burned and request.method == 'POST':
+        # Atomic single-winner consumption: two concurrent POSTs cannot both succeed.
+        if not consume_burn_share(db, row):
+            return error_response('This one-time share has already been opened and burned.', 410)
+
+    if (request.endpoint == 'download_direct' or (request.endpoint == 'burn_consume' and row['type'] == 'file')) and row['type'] == 'file':
         if row['provider'] == 'litterbox':
             if not re.fullmatch(LITTERBOX_URL_RE, row['url'] or ''):
                 return error_response('This file has an invalid storage link. Ask the sender to share it again.', 502)
-            if burned:
-                consume_burn_share(db, row)
             return redirect(row['url'])
         if row['provider'] != 'vercel':
             return error_response('This file has an unknown storage provider. Ask the sender to share it again.', 502)
@@ -1137,27 +1207,18 @@ def download_share(key):
         if upstream.status_code != 200:
             upstream.close()
             return error_response('This file is unavailable from storage. Ask the sender to share it again.', 502)
-        if burned:
-            consume_burn_share(db, row)
         response = Response(upstream.iter_content(chunk_size=64 * 1024), content_type='application/octet-stream')
         response.headers.set('Content-Disposition', 'attachment', filename=secure_filename(row['name']) or 'download')
         response.headers['Content-Length'] = str(row['size'])
         response.call_on_close(upstream.close)
         return response
-    if request.endpoint == 'share_qr':
-        image = _get_qrcode().make(url_for('download_details', key=key, _external=True),
-                                   image_factory=_get_svg_path_image())
-        output = BytesIO()
-        image.save(output)
-        return Response(output.getvalue(), mimetype='image/svg+xml')
     try:
         share = share_details(row, page=True)
     except ValueError:
         return error_response('Folder data is corrupt.', 500)
     if burned:
         share['burn_after_download'] = True
-        if row['type'] == 'text':
-            consume_burn_share(db, row)
+        share['burned_now'] = True
     return render_template('download.html', share=share)
 
 

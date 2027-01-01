@@ -14,20 +14,7 @@
 <body class="dark">
     <canvas id="singularityCanvas" class="sky-canvas" aria-hidden="true"></canvas>
 
-    <header class="site-header site-header--transparent">
-        <div class="site-header-inner">
-            <a href="/" class="brand-mark"><span class="brand-emblem" aria-hidden="true">X</span><span>AlienXFile</span></a>
-            <nav class="site-nav" aria-label="Primary">
-                <a href="/">Send</a>
-                <a href="/room" aria-current="page">Live Room</a>
-                <a href="/request">Request Files</a>
-                <a href="/download">Receive</a>
-            </nav>
-            <div class="nav-actions">
-                <button type="button" class="theme-toggle-btn" id="darkToggle" aria-label="Switch to light theme" aria-pressed="true"><span class="theme-label">Light</span></button>
-            </div>
-        </div>
-    </header>
+    {% set active_nav = 'room' %}{% set transparent_nav = true %}{% include '_navbar.html' %}
 
     <main class="narrow-shell">
         <section class="surface-card">
@@ -39,7 +26,7 @@
             <div style="display:grid;gap:14px;">
                 <button type="button" id="createRoomBtn" class="btn-primary elory-pill-cta">Create New Live Room</button>
                 <form id="joinRoomForm" style="display:flex;gap:8px;margin-top:6px;">
-                    <input type="text" id="joinRoomInput" class="field-input" placeholder="Enter room code (e.g. A4F92C)" maxlength="12" pattern="[A-Za-z0-9]{4,12}" required autocomplete="off">
+                    <input type="text" id="joinRoomInput" class="field-input" placeholder="Enter room code (e.g. A4F92C8K)" maxlength="12" pattern="[A-Za-z0-9]{4,12}" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off">
                     <button type="submit" class="btn-secondary" style="white-space:nowrap;">Join Room</button>
                 </form>
             </div>
@@ -104,7 +91,19 @@
             var a = document.createElement('a');
             a.href = '/room/' + encodeURIComponent(c);
             a.className = 'receive-card';
-            a.innerHTML = '<div><strong style="font-family:var(--font-mono);letter-spacing:0.12em;">' + c + '</strong><small>Paired Live Room · Click to reconnect</small></div><span class="receive-arrow">→</span>';
+            var left = document.createElement('div');
+            var strong = document.createElement('strong');
+            strong.style.cssText = 'font-family:var(--font-mono);letter-spacing:0.12em;';
+            strong.textContent = c;
+            var small = document.createElement('small');
+            small.textContent = 'Paired Live Room · Click to reconnect';
+            left.appendChild(strong);
+            left.appendChild(small);
+            var arrow = document.createElement('span');
+            arrow.className = 'receive-arrow';
+            arrow.textContent = '→';
+            a.appendChild(left);
+            a.appendChild(arrow);
             listEl.appendChild(a);
           });
         }

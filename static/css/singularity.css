@@ -315,6 +315,22 @@ html[data-theme="light"] .elory-composer {
   letter-spacing: -0.015em !important;
 }
 
+.home-receive-bar {
+  width: 100%;
+  max-width: 560px;
+  display: flex;
+  gap: 8px;
+  margin-top: var(--space-4);
+}
+
+.home-receive-bar .field-input {
+  flex: 1;
+  min-width: 0;
+  background: color-mix(in srgb, var(--bg-surface) 84%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
 .quick-chips {
   display: flex;
   flex-wrap: wrap;

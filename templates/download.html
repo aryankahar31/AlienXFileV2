@@ -4,45 +4,52 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="referrer" content="no-referrer">
-    <title>AlienXFile - Download by Code</title>
+    <title>AlienXFile - Receive by Code</title>
     <meta name="robots" content="noindex, nofollow, noarchive">
+    <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
     <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
     <script src="{{ url_for('static', filename='js/motion.js') }}" defer></script>
 </head>
 <body class="dark">
-    <header class="site-header">
-        <div class="site-header-inner">
-            <a href="/" class="brand-mark"><span class="brand-emblem" aria-hidden="true">X</span><span>AlienXFile</span><span class="brand-tag">ALIENXCODE</span></a>
-            <nav class="site-nav" aria-label="Primary">
-                <a href="/">Send</a>
-                <a href="/download" aria-current="page">Receive</a>
-                <a href="/privacy">Privacy</a>
-                <a href="/terms">Terms</a>
-                <a href="/support">Support</a>
-            </nav>
-            <div class="nav-actions">
-                <button type="button" class="theme-toggle-btn" id="darkToggle" aria-label="Switch to light theme" aria-pressed="true"><span class="theme-label">Light</span></button>
-            </div>
-        </div>
-    </header>
+    {% set active_nav = 'receive' %}{% include '_navbar.html' %}
     <div class="narrow-shell">
     <main class="box">
         {% if not share|default(none) %}
-            <h1>Download by Key</h1>
+            <h1>Receive by Code</h1>
             {% if error|default(none) %}
                 <div id="downloadError" class="error-msg" role="alert">{{ error }}</div>
             {% endif %}
             <form method="POST" action="{{ url_for('download_page') }}">
-                <label for="key">Share code</label>
+                <label for="key">Code</label>
                 <input id="key" name="key" type="text" inputmode="text" pattern="[A-Za-z0-9]{3,20}"
                        maxlength="20" required autocomplete="off"
+                       data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other"
+                       spellcheck="false" autocapitalize="off" autocorrect="off"
                        value="{{ key|default('', true) }}"
                        aria-describedby="keyHelp{% if error|default(none) %} downloadError{% endif %}"
                        {% if error|default(none) and key|default(none) %}aria-invalid="true"{% endif %}>
                 <p id="keyHelp" class="help">Enter the share code (letters and numbers).</p>
-                <button class="button" type="submit">Open Share</button>
+                <button class="button" type="submit">Receive</button>
+            </form>
+        {% elif share.burn_pending|default(false) %}
+            <h1>{{ share.name }}</h1>
+            <div class="error-msg" style="border-color:var(--status-warn);background:var(--status-warn-bg);color:var(--status-warn);">
+                <strong>One-time burn share:</strong> This content will be permanently deleted the moment you reveal or download it.
+            </div>
+            <dl class="metadata">
+                <dt>Code</dt>
+                <dd class="key">{{ share.key }}</dd>
+                <dt>Expires</dt>
+                <dd><time id="expiresAt" datetime="{{ share.expires }}" title="{{ share.expires }} (UTC)">{{ share.expires }} (UTC)</time></dd>
+                {% if share.type == 'file' %}
+                    <dt>File size</dt>
+                    <dd>{{ share.size|filesizeformat }} ({{ share.size }} bytes)</dd>
+                {% endif %}
+            </dl>
+            <form method="POST" action="{{ url_for('burn_consume', key=share.key) }}">
+                <button class="button" type="submit">Reveal / Download (Burns Share)</button>
             </form>
         {% else %}
             <h1>{{ share.name }}</h1>
@@ -194,7 +201,7 @@
 
         <section class="about-section" aria-labelledby="aboutHeading">
             <h2 id="aboutHeading">About AlienXFile</h2>
-            <p>Temporary file and text sharing. Files up to 1 GB. Larger files via Litterbox (~1 GB). Text up to {{ max_text_length }} characters.</p>
+            <p>Temporary file and text sharing. Files up to 1 GB (Vercel Blob primary storage, with Litterbox temporary fallback up to 1 GB). Text up to {{ max_text_length }} characters.</p>
             <p class="privacy">Anyone with a code or link can access the share until it expires. A code is not encryption.</p>
         </section>
     </main>

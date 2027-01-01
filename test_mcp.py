@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import requests
 
+import flask_app
 from flask_app import app, get_db, save_share
 import mcp
 
@@ -334,9 +335,9 @@ class McpTest(unittest.TestCase):
                          'https://files.example.test/download/roundtrip')
         # Without a configured base URL the website URL is used instead.
         created = self.tool_json('share_text', {'text': 'default base url'})
-        self.assertEqual(created['code'], '00000')
-        self.assertEqual(created['share_url'], WEBSITE + '/share/00000')
-        self.assertEqual(created['download_url'], WEBSITE + '/download/00000')
+        self.assertEqual(created['code'], 'AAAAAAAA')
+        self.assertEqual(created['share_url'], WEBSITE + '/share/AAAAAAAA')
+        self.assertEqual(created['download_url'], WEBSITE + '/download/AAAAAAAA')
 
     def test_expiry_aliases_are_accepted_and_strict(self):
         cases = [('1h', 3600), ('1 hour', 3600), ('12h', 43200), ('24h', 86400),
@@ -352,7 +353,7 @@ class McpTest(unittest.TestCase):
                 created = self.tool_json('share_text', arguments)
                 self.assertEqual(datetime.fromisoformat(created['expires_at']).timestamp(),
                                  self.now + seconds)
-                self.assertEqual(created['code'], f'{index:05d}')
+                self.assertEqual(created['code'], flask_app.encode_share_code(index))
         for bad in ('9 days', '5m', '0h', 'P1D', 'forever', '25 hours', '-1h', 3600):
             with self.subTest(invalid=bad):
                 _, text = self.call_tool('share_text',
@@ -373,7 +374,7 @@ class McpTest(unittest.TestCase):
                 self.assertEqual(created['expires_in'], canonical)
                 self.assertEqual(datetime.fromisoformat(created['expires_at']).timestamp(),
                                  self.now + seconds)
-                self.assertEqual(created['code'], f'{index:05d}')
+                self.assertEqual(created['code'], flask_app.encode_share_code(index))
         for bad in ('2 days', '6 hours', '5 minutes'):
             with self.subTest(invalid=bad):
                 _, text = self.call_tool('share_text',
@@ -488,7 +489,7 @@ class McpTest(unittest.TestCase):
                 'content_base64': base64.b64encode(b'hi').decode(),
             })
         self.assertEqual(created['filename'], 'entry.txt')
-        self.assertEqual(created['code'], '00000')
+        self.assertEqual(created['code'], 'AAAAAAAA')
 
     # ── upload_file: ChatGPT file params (openai/fileParams) ─────────────────
 
@@ -930,9 +931,9 @@ class McpTest(unittest.TestCase):
         self.assertEqual(text_missing_file, text_missing)
         self.create_share(kind='text', name='Shared Text', size=5,
                           expires=self.now - 60, content='stale')
-        _, text_expired = self.call_tool('get_shared_content', {'code': '00000'},
+        _, text_expired = self.call_tool('get_shared_content', {'code': 'AAAAAAAA'},
                                          expect_error=True)
-        _, text_expired_file = self.call_tool('get_shared_file', {'code': '00000'},
+        _, text_expired_file = self.call_tool('get_shared_file', {'code': 'AAAAAAAA'},
                                               expect_error=True)
         self.assertEqual(text_expired, 'Share not found or expired.')
         self.assertEqual(text_expired_file, 'Share not found or expired.')
@@ -949,7 +950,7 @@ class McpTest(unittest.TestCase):
         self.assertEqual(result, {'exists': False})
         self.create_share(kind='file', name='photo.png', size=42,
                           expires=self.now + 3600, url=FILE_URL, provider='litterbox')
-        result = self.tool_json('check_share', {'code': '00000'})
+        result = self.tool_json('check_share', {'code': 'AAAAAAAA'})
         self.assertTrue(result['exists'])
         self.assertFalse(result['expired'])
         self.assertEqual(result['type'], 'file')
@@ -961,7 +962,7 @@ class McpTest(unittest.TestCase):
         # An expired row still exists but is flagged as expired.
         self.create_share(kind='text', name='Shared Text', size=3,
                           expires=self.now - 5, content='gone')
-        result = self.tool_json('check_share', {'code': '00001'})
+        result = self.tool_json('check_share', {'code': 'AAAAAAAB'})
         self.assertTrue(result['exists'])
         self.assertTrue(result['expired'])
 
@@ -999,7 +1000,7 @@ class McpTest(unittest.TestCase):
                           expires=self.now + 3600,
                           content=json.dumps([{'name': 'a.txt', 'size': 5},
                                               {'name': 'b.pdf', 'size': 7}]))
-        content = self.tool_json('get_shared_content', {'code': '00000'})
+        content = self.tool_json('get_shared_content', {'code': 'AAAAAAAA'})
         self.assertEqual(content['type'], 'folder')
         self.assertEqual(content['file_count'], 2)
         self.assertEqual(content['files'], [{'name': 'a.txt', 'size': 5},
@@ -1009,13 +1010,13 @@ class McpTest(unittest.TestCase):
     def test_large_or_binary_files_never_return_inline_content(self):
         self.create_share(kind='file', name='huge.txt', size=200_000,
                           expires=self.now + 3600, url=FILE_URL, provider='litterbox')
-        content = self.tool_json('get_shared_content', {'code': '00000'})
+        content = self.tool_json('get_shared_content', {'code': 'AAAAAAAA'})
         self.assertFalse(content['content_available'])
         self.assertNotIn('text', content)
         self.assertIn('download_url', content['message'])
         self.create_share(kind='file', name='photo.png', size=10,
                           expires=self.now + 3600, url=FILE_URL, provider='litterbox')
-        content = self.tool_json('get_shared_content', {'code': '00001'})
+        content = self.tool_json('get_shared_content', {'code': 'AAAAAAAB'})
         self.assertFalse(content['content_available'])
         self.assertNotIn('text', content)
 
@@ -1338,7 +1339,7 @@ class McpTest(unittest.TestCase):
                 for tool, arguments in (('get_shared_file', {'code': 'leakcheck'}),
                                         ('get_shared_content', {'code': 'leakcheck'}),
                                         ('check_share', {'code': 'leakcheck'}),
-                                        ('get_shared_content', {'code': '00000'})):
+                                        ('get_shared_content', {'code': 'AAAAAAAA'})):
                     response, _ = self.rpc('tools/call', {'name': tool, 'arguments': arguments},
                                            request_id=4)
                     bodies.append(response.get_data(as_text=True))
