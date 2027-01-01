@@ -15,16 +15,47 @@ from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 
-import qrcode
 import psycopg
 import requests
 from flask import Flask, Response, g, jsonify, redirect, render_template, request, send_from_directory, url_for
-from qrcode.image.svg import SvgPathImage
 from psycopg.rows import dict_row
-from requests_toolbelt.multipart.encoder import MultipartEncoder
 from urllib.parse import urljoin, urlparse
 from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
+
+
+def _get_qrcode():
+    module = globals().get('qrcode')
+    if module is None:
+        import qrcode as module
+        globals()['qrcode'] = module
+    return module
+
+
+def _get_svg_path_image():
+    factory = globals().get('SvgPathImage')
+    if factory is None:
+        from qrcode.image.svg import SvgPathImage as factory
+        globals()['SvgPathImage'] = factory
+    return factory
+
+
+def _get_multipart_encoder():
+    encoder = globals().get('MultipartEncoder')
+    if encoder is None:
+        from requests_toolbelt.multipart.encoder import MultipartEncoder as encoder
+        globals()['MultipartEncoder'] = encoder
+    return encoder
+
+
+def __getattr__(name):
+    if name == 'qrcode':
+        return _get_qrcode()
+    if name == 'SvgPathImage':
+        return _get_svg_path_image()
+    if name == 'MultipartEncoder':
+        return _get_multipart_encoder()
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
 app = Flask(__name__)
 SITE_URL = 'https://alienxfilev2.onrender.com/'
@@ -191,10 +222,33 @@ def transaction(db):
     return db.transaction() if isinstance(db, psycopg.Connection) else db
 
 
-@app.cli.command('init-db')
-def init_db():
+def _pg_schema_ready(db):
+    row = db.execute('''
+        SELECT
+            to_regclass('shares') IS NOT NULL AS has_shares,
+            to_regclass('rate_limits') IS NOT NULL AS has_rate_limits,
+            (SELECT COUNT(*) FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'shares'
+               AND column_name IN ('provider', 'salt', 'iv', 'is_encrypted')) AS col_count,
+            (SELECT column_default FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'shares'
+               AND column_name = 'provider' LIMIT 1) AS provider_default
+    ''').fetchone()
+    if not (row and row['has_shares'] and row['has_rate_limits']
+            and row['col_count'] == 4
+            and row['provider_default']
+            and 'vercel' in str(row['provider_default'])):
+        return False
+    return db.execute(
+        "SELECT 1 FROM shares WHERE type = 'file' AND provider IS NULL LIMIT 1"
+    ).fetchone() is None
+
+
+def initialize_database():
     db = get_db()
     if isinstance(db, psycopg.Connection):
+        if _pg_schema_ready(db):
+            return
         # Run once before Gunicorn workers start, not concurrent DDL on every request.
         with db.transaction():
             db.execute(SCHEMA)
@@ -204,6 +258,11 @@ def init_db():
             db.execute('ALTER TABLE shares ADD COLUMN IF NOT EXISTS salt TEXT')
             db.execute('ALTER TABLE shares ADD COLUMN IF NOT EXISTS iv TEXT')
             db.execute('ALTER TABLE shares ADD COLUMN IF NOT EXISTS is_encrypted INTEGER DEFAULT 0')
+
+
+@app.cli.command('init-db')
+def init_db():
+    initialize_database()
 
 
 @app.teardown_appcontext
@@ -431,7 +490,9 @@ def response_headers(response):
         "object-src 'self'; "
         "base-uri 'self'; frame-ancestors 'self' https://aryankahar.vercel.app http://localhost:3000 http://localhost:4173 http://127.0.0.1:3000 http://127.0.0.1:4173; form-action 'self'"
     )
-    if request.endpoint != 'static':
+    if request.endpoint in {'robots', 'sitemap'} and response.status_code == 200:
+        response.headers['Cache-Control'] = 'public, max-age=3600'
+    elif request.endpoint != 'static':
         response.headers['Cache-Control'] = 'no-store'
     # Let crawlers read noindex; robots.txt must not block these private routes.
     # The public legal/support pages (and the homepage) stay indexable.
@@ -676,7 +737,7 @@ def upload():
                 proxy_url = app.config.get('LITTERBOX_PROXY_URL', '')
                 proxy_secret = app.config.get('LITTERBOX_PROXY_SECRET', '')
                 if proxy_url:
-                    body = MultipartEncoder(fields={
+                    body = _get_multipart_encoder()(fields={
                         'time': expiry,
                         'fileToUpload': (filename, file.stream, 'application/octet-stream'),
                     })
@@ -691,7 +752,7 @@ def upload():
                         result = response.json()
                         link = result.get('url', '')
                 else:
-                    body = MultipartEncoder(fields={
+                    body = _get_multipart_encoder()(fields={
                         'reqtype': 'fileupload', 'time': expiry,
                         'fileToUpload': (filename, file.stream, 'application/octet-stream'),
                     })
@@ -820,7 +881,7 @@ def upload_folder():
                     stored_index += 1
             else:
                 if proxy_url:
-                    body = MultipartEncoder(fields={
+                    body = _get_multipart_encoder()(fields={
                         'time': expiry,
                         'fileToUpload': (storage_name, file.stream, 'application/octet-stream'),
                     })
@@ -834,7 +895,7 @@ def upload_folder():
                         result = response.json()
                         link = result.get('url', '')
                 else:
-                    body = MultipartEncoder(fields={
+                    body = _get_multipart_encoder()(fields={
                         'reqtype': 'fileupload', 'time': expiry,
                         'fileToUpload': (storage_name, file.stream, 'application/octet-stream'),
                     })
@@ -1069,7 +1130,8 @@ def download_share(key):
         response.call_on_close(upstream.close)
         return response
     if request.endpoint == 'share_qr':
-        image = qrcode.make(url_for('download_details', key=key, _external=True), image_factory=SvgPathImage)
+        image = _get_qrcode().make(url_for('download_details', key=key, _external=True),
+                                   image_factory=_get_svg_path_image())
         output = BytesIO()
         image.save(output)
         return Response(output.getvalue(), mimetype='image/svg+xml')
