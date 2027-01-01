@@ -259,6 +259,19 @@ a:hover {
   margin-bottom: var(--space-6);
 }
 
+@keyframes eloryFadeRise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
 .elory-heading-block h1 {
   margin: 0 0 8px;
   font-family: var(--font-display);
@@ -267,6 +280,7 @@ a:hover {
   letter-spacing: -0.04em;
   line-height: 1.02;
   color: var(--text-primary);
+  animation: eloryFadeRise 720ms var(--ease-out) 120ms both;
 }
 
 .elory-subtitle {
@@ -274,6 +288,7 @@ a:hover {
   font-size: 16px;
   color: var(--text-secondary);
   letter-spacing: -0.01em;
+  animation: eloryFadeRise 720ms var(--ease-out) 220ms both;
 }
 
 .elory-composer {
@@ -285,6 +300,7 @@ a:hover {
   -webkit-backdrop-filter: blur(20px);
   border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 32px 70px -30px rgba(0, 0, 0, 0.95);
+  animation: eloryFadeRise 780ms var(--ease-out) 300ms both;
 }
 
 html[data-theme="light"] .elory-composer {
