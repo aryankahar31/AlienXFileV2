@@ -597,7 +597,7 @@ def _active_share(code):
     every read tool reports the same message for both.
     """
     db = flask_app.get_db()
-    row = flask_app.query(db, 'SELECT * FROM shares WHERE key = ?', (code,)).fetchone()
+    row = flask_app.find_share_by_key(db, code)
     if row is None or row['expires'] <= time.time():
         return None
     return row
@@ -605,7 +605,7 @@ def _active_share(code):
 
 def _any_share_row(code):
     db = flask_app.get_db()
-    return flask_app.query(db, 'SELECT * FROM shares WHERE key = ?', (code,)).fetchone()
+    return flask_app.find_share_by_key(db, code)
 
 
 def _protected_payload(code, details, share_url, download_url):
@@ -1034,16 +1034,15 @@ def _tool_get_shared_content(args):
     row = _active_share(code)
     if row is None:
         raise ToolError(NOT_FOUND_MESSAGE)
+    canonical_code = row['key']
     details = flask_app.share_details(row)
-    share_url, download_url = _share_urls(code)
+    share_url, download_url = _share_urls(canonical_code)
     if _is_encrypted(row):
-        return _dump(_protected_payload(code, details, share_url, download_url))
+        return _dump(_protected_payload(canonical_code, details, share_url, download_url))
     db = flask_app.get_db()
-    if flask_app.is_burn_after_download(db, code):
-        if not flask_app.consume_burn_share(db, row):
-            raise ToolError(NOT_FOUND_MESSAGE)
+    is_burn = flask_app.is_burn_after_download(db, canonical_code)
     base = {
-        'code': code,
+        'code': canonical_code,
         'type': details['type'],
         'filename': details['name'],
         'size': details['size'],
@@ -1053,6 +1052,8 @@ def _tool_get_shared_content(args):
         'download_url': download_url,
     }
     if details['type'] == 'text':
+        if is_burn and not flask_app.consume_burn_share(db, row):
+            raise ToolError(NOT_FOUND_MESSAGE)
         text = details.get('content') or ''
         base.update({'text': text, 'length': len(text)})
         return _dump(base)
@@ -1061,8 +1062,12 @@ def _tool_get_shared_content(args):
                  for entry in (details.get('files') or []) if isinstance(entry, dict)]
         base.update({'file_count': len(files), 'files': files})
         return _dump(base)
-    text = _inline_text(code, details)
+    # Read inline text BEFORE burning so small text files succeed and large/binary
+    # shares are never destroyed when only a download_url is returned.
+    text = _inline_text(canonical_code, details)
     if text is not None:
+        if is_burn and not flask_app.consume_burn_share(db, row):
+            raise ToolError(NOT_FOUND_MESSAGE)
         base.update({'content_available': True, 'text': text})
     else:
         base.update({'content_available': False,
@@ -1076,12 +1081,13 @@ def _tool_get_shared_file(args):
     row = _active_share(code)
     if row is None:
         raise ToolError(NOT_FOUND_MESSAGE)
+    canonical_code = row['key']
     details = flask_app.share_details(row)
-    share_url, download_url = _share_urls(code)
+    share_url, download_url = _share_urls(canonical_code)
     if _is_encrypted(row):
-        return _dump(_protected_payload(code, details, share_url, download_url))
+        return _dump(_protected_payload(canonical_code, details, share_url, download_url))
     return _dump({
-        'code': code,
+        'code': canonical_code,
         'type': details['type'],
         'filename': details['name'],
         'size': details['size'],

@@ -59,7 +59,7 @@
                 <button type="submit" class="btn-primary elory-pill-cta">Send to Paired Devices</button>
             </form>
 
-            <p id="roomStatus" class="notice" role="status" aria-live="polite" style="margin-bottom:14px;">Connected · syncing every 1.5s</p>
+            <p id="roomStatus" class="notice" role="status" aria-live="polite" style="margin-bottom:14px;">Connected · syncing automatically</p>
 
             <div id="roomFeed" style="display:grid;gap:10px;"></div>
             {% endif %}
@@ -194,13 +194,52 @@
         });
       }
 
-      function poll() {
-        if (document.hidden) return;
-        fetch('/api/room/' + encodeURIComponent(ROOM_CODE) + '/items')
-          .then(function (r) { return r.json(); })
-          .then(function (d) { if (d && Array.isArray(d.items)) renderItems(d.items); })
-          .catch(function () {});
+      var BASE_POLL_MS = 2000;
+      var MAX_POLL_MS = 30000;
+      var pollDelay = BASE_POLL_MS;
+      var pollTimer = null;
+
+      function schedulePoll(ms) {
+        if (pollTimer) clearTimeout(pollTimer);
+        pollTimer = setTimeout(poll, ms);
       }
+
+      function poll() {
+        if (document.hidden) {
+          schedulePoll(pollDelay);
+          return;
+        }
+        fetch('/api/room/' + encodeURIComponent(ROOM_CODE) + '/items')
+          .then(function (r) {
+            if (r.status === 429) {
+              var retrySec = parseInt(r.headers.get('Retry-After') || '0', 10);
+              pollDelay = Math.min(MAX_POLL_MS, Math.max(pollDelay * 2, (retrySec > 0 ? retrySec * 1000 : 4000)));
+              statusEl.textContent = 'Rate limited · backing off (' + Math.round(pollDelay / 1000) + 's)';
+              return null;
+            }
+            if (r.status === 404) {
+              pollDelay = MAX_POLL_MS;
+              statusEl.textContent = 'Room expired or not found. Create a new room to continue.';
+              return null;
+            }
+            if (!r.ok) {
+              pollDelay = Math.min(MAX_POLL_MS, pollDelay * 2);
+              return null;
+            }
+            pollDelay = BASE_POLL_MS;
+            return r.json();
+          })
+          .then(function (d) { if (d && Array.isArray(d.items)) renderItems(d.items); })
+          .catch(function () { pollDelay = Math.min(MAX_POLL_MS, pollDelay * 2); })
+          .finally(function () { schedulePoll(pollDelay); });
+      }
+
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) {
+          pollDelay = BASE_POLL_MS;
+          poll();
+        }
+      });
 
       document.getElementById('roomSendForm').addEventListener('submit', function (e) {
         e.preventDefault();
@@ -213,42 +252,40 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ kind: 'text', sender: devInput.value.trim() || 'Device', name: 'Snippet', content: text })
         })
-          .then(function (r) { return r.json(); })
+          .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || 'Send failed'); return d; }); })
           .then(function () {
             textEl.value = '';
             statusEl.textContent = 'Sent · synced to paired devices';
+            pollDelay = BASE_POLL_MS;
             poll();
-          });
+          })
+          .catch(function (err) { statusEl.textContent = err.message || 'Send failed'; });
       });
 
       document.getElementById('roomFileInput').addEventListener('change', function (e) {
         var f = e.target.files && e.target.files[0];
         if (!f) return;
+        if (f.size > 100 * 1000 * 1000) {
+          statusEl.textContent = 'File exceeds the 100 MB Live Room per-file limit.';
+          e.target.value = '';
+          return;
+        }
         statusEl.textContent = 'Uploading ' + f.name + '...';
         var fd = new FormData();
-        fd.append('mode', 'file');
-        fd.append('expire', '1h');
+        fd.append('sender', devInput.value.trim() || 'Device');
         fd.append('file', f);
-        fetch('/upload', { method: 'POST', body: fd })
-          .then(function (r) { return r.json(); })
-          .then(function (d) {
-            var up = d.uploads && d.uploads[0];
-            if (!up) throw new Error(d.error || 'Upload failed');
-            return fetch('/api/room/' + encodeURIComponent(ROOM_CODE) + '/items', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ kind: 'file', sender: devInput.value.trim() || 'Device', name: up.name || f.name, share_key: up.key })
-            });
-          })
+        fetch('/api/room/' + encodeURIComponent(ROOM_CODE) + '/upload', { method: 'POST', body: fd })
+          .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || 'Upload failed'); return d; }); })
           .then(function () {
             statusEl.textContent = 'File shared to room';
+            e.target.value = '';
+            pollDelay = BASE_POLL_MS;
             poll();
           })
-          .catch(function (err) { statusEl.textContent = err.message || 'Upload failed'; });
+          .catch(function (err) { statusEl.textContent = err.message || 'Upload failed'; e.target.value = ''; });
       });
 
       poll();
-      setInterval(poll, 1500);
     })();
     </script>
 </body>
