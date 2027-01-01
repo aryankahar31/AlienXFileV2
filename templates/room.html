@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>AlienXFile — My Devices / Live Room</title>
+    <meta name="robots" content="noindex, nofollow, noarchive">
+    <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
+    <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/singularity-portal.js') }}" defer></script>
+</head>
+<body class="dark">
+    <canvas id="singularityCanvas" class="sky-canvas" aria-hidden="true"></canvas>
+
+    <header class="site-header site-header--transparent">
+        <div class="site-header-inner">
+            <a href="/" class="brand-mark"><span class="brand-emblem" aria-hidden="true">X</span><span>AlienXFile</span></a>
+            <nav class="site-nav" aria-label="Primary">
+                <a href="/">Send</a>
+                <a href="/room" aria-current="page">Live Room</a>
+                <a href="/request">Request Files</a>
+                <a href="/download">Receive</a>
+            </nav>
+            <div class="nav-actions">
+                <button type="button" class="theme-toggle-btn" id="darkToggle" aria-label="Switch to light theme" aria-pressed="true"><span class="theme-label">Light</span></button>
+            </div>
+        </div>
+    </header>
+
+    <main class="narrow-shell">
+        <section class="surface-card">
+            <div class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span><span>My Devices · Live Room</span></div>
+            <h1 style="margin:0 0 8px;font-family:var(--font-display);font-size:2rem;letter-spacing:-0.03em;">Pair once. Paste across devices.</h1>
+            <p class="notice" style="margin-bottom:24px;">Scan the QR code on your phone or enter the same room code. Anything you paste or drop appears on your paired device automatically and expires after 1 hour.</p>
+
+            {% if not room_code %}
+            <div style="display:grid;gap:14px;">
+                <button type="button" id="createRoomBtn" class="btn-primary elory-pill-cta">Create New Live Room</button>
+                <form id="joinRoomForm" style="display:flex;gap:8px;margin-top:6px;">
+                    <input type="text" id="joinRoomInput" class="field-input" placeholder="Enter room code (e.g. A4F92C)" maxlength="12" pattern="[A-Za-z0-9]{4,12}" required autocomplete="off">
+                    <button type="submit" class="btn-secondary" style="white-space:nowrap;">Join Room</button>
+                </form>
+            </div>
+            <div id="savedRoomsWrap" style="margin-top:24px;" hidden>
+                <h2 style="font-family:var(--font-mono);font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--text-muted);margin:0 0 10px;">Paired Devices / Recent Rooms</h2>
+                <div id="savedRoomsList" style="display:grid;gap:8px;"></div>
+            </div>
+            {% else %}
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;padding:16px;border:1px solid var(--border-subtle);border-radius:var(--radius-md);background:var(--bg-canvas);margin-bottom:20px;">
+                <div>
+                    <span style="display:block;font-family:var(--font-mono);font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.08em;">Active Room Code</span>
+                    <strong id="activeRoomCode" style="font-family:var(--font-mono);font-size:28px;letter-spacing:0.16em;">{{ room_code }}</strong>
+                    <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
+                        <button type="button" id="copyRoomLinkBtn" class="btn-secondary" style="min-height:34px;font-size:12px;">Copy Pair Link</button>
+                        <a href="/room" class="btn-secondary" style="min-height:34px;font-size:12px;">Switch Room</a>
+                    </div>
+                </div>
+                <img src="/qr/room/{{ room_code }}" alt="Scan to pair phone with room {{ room_code }}" class="qr-code" style="width:124px;margin:0;">
+            </div>
+
+            <form id="roomSendForm" style="display:grid;gap:10px;margin-bottom:20px;">
+                <div style="display:flex;gap:8px;">
+                    <input type="text" id="deviceNameInput" class="field-input" style="max-width:190px;" placeholder="Device name (e.g. MacBook)" maxlength="40">
+                    <label class="btn-secondary" style="cursor:pointer;min-height:42px;white-space:nowrap;">
+                        + Send File
+                        <input type="file" id="roomFileInput" hidden>
+                    </label>
+                </div>
+                <textarea id="roomTextInput" placeholder="Paste text, code, or a link (Ctrl+Enter / ⌘Enter to send)..." style="width:100%;min-height:92px;padding:12px;border-radius:var(--radius-md);border:1px solid var(--border-strong);background:var(--bg-canvas);color:var(--text-primary);font-family:var(--font-mono);font-size:13.5px;"></textarea>
+                <button type="submit" class="btn-primary elory-pill-cta">Send to Paired Devices</button>
+            </form>
+
+            <p id="roomStatus" class="notice" role="status" aria-live="polite" style="margin-bottom:14px;">Connected · syncing every 1.5s</p>
+
+            <div id="roomFeed" style="display:grid;gap:10px;"></div>
+            {% endif %}
+        </section>
+    </main>
+
+    <script>
+    (function () {
+      var ROOM_CODE = {{ room_code | tojson }};
+      var STORAGE_KEY = 'alienx_paired_rooms';
+
+      function loadSavedRooms() {
+        try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch (_) { return []; }
+      }
+      function saveRoom(code) {
+        if (!code) return;
+        var list = loadSavedRooms().filter(function (c) { return c !== code; });
+        list.unshift(code);
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(0, 6))); } catch (_) {}
+      }
+
+      if (!ROOM_CODE) {
+        var saved = loadSavedRooms();
+        if (saved.length) {
+          var wrap = document.getElementById('savedRoomsWrap');
+          var listEl = document.getElementById('savedRoomsList');
+          wrap.hidden = false;
+          saved.forEach(function (c) {
+            var a = document.createElement('a');
+            a.href = '/room/' + encodeURIComponent(c);
+            a.className = 'receive-card';
+            a.innerHTML = '<div><strong style="font-family:var(--font-mono);letter-spacing:0.12em;">' + c + '</strong><small>Paired Live Room · Click to reconnect</small></div><span class="receive-arrow">→</span>';
+            listEl.appendChild(a);
+          });
+        }
+        document.getElementById('createRoomBtn').addEventListener('click', function () {
+          fetch('/api/room/create', { method: 'POST' })
+            .then(function (r) { return r.json(); })
+            .then(function (d) { if (d.code) window.location.href = '/room/' + d.code; });
+        });
+        document.getElementById('joinRoomForm').addEventListener('submit', function (e) {
+          e.preventDefault();
+          var v = (document.getElementById('joinRoomInput').value || '').trim().toUpperCase();
+          if (v) window.location.href = '/room/' + encodeURIComponent(v);
+        });
+        return;
+      }
+
+      saveRoom(ROOM_CODE);
+      var devInput = document.getElementById('deviceNameInput');
+      devInput.value = localStorage.getItem('alienx_device_name') || (/Mobile|Android|iPhone/i.test(navigator.userAgent) ? 'Phone' : 'MacBook');
+      devInput.addEventListener('change', function () {
+        try { localStorage.setItem('alienx_device_name', devInput.value.trim() || 'Device'); } catch (_) {}
+      });
+
+      document.getElementById('copyRoomLinkBtn').addEventListener('click', function () {
+        if (!navigator.clipboard) return;
+        navigator.clipboard.writeText(window.location.href).then(function () {
+          var btn = document.getElementById('copyRoomLinkBtn');
+          btn.textContent = 'Copied Link';
+          setTimeout(function () { btn.textContent = 'Copy Pair Link'; }, 1500);
+        });
+      });
+
+      var feed = document.getElementById('roomFeed');
+      var statusEl = document.getElementById('roomStatus');
+      var lastSignature = '';
+
+      function renderItems(items) {
+        var sig = items.map(function (i) { return i.id; }).join(',');
+        if (sig === lastSignature) return;
+        lastSignature = sig;
+        feed.textContent = '';
+        if (!items.length) {
+          var empty = document.createElement('p');
+          empty.className = 'notice';
+          empty.textContent = 'No items yet. Paste text or drop a file above — it will appear on your paired device instantly.';
+          feed.appendChild(empty);
+          return;
+        }
+        items.forEach(function (item) {
+          var card = document.createElement('div');
+          card.style.cssText = 'padding:14px 16px;border:1px solid var(--border-subtle);border-radius:var(--radius-md);background:var(--bg-canvas);';
+          var head = document.createElement('div');
+          head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);';
+          var who = document.createElement('span');
+          who.textContent = item.sender + ' · ' + item.kind.toUpperCase();
+          head.appendChild(who);
+          card.appendChild(head);
+
+          if (item.kind === 'text') {
+            var pre = document.createElement('pre');
+            pre.style.cssText = 'margin:0 0 10px;white-space:pre-wrap;word-break:break-word;font-family:var(--font-mono);font-size:13px;color:var(--text-primary);';
+            pre.textContent = item.content || '';
+            card.appendChild(pre);
+            var cbtn = document.createElement('button');
+            cbtn.type = 'button';
+            cbtn.className = 'btn-secondary';
+            cbtn.style.cssText = 'min-height:32px;font-size:12px;';
+            cbtn.textContent = 'Copy Text';
+            cbtn.addEventListener('click', function () {
+              navigator.clipboard && navigator.clipboard.writeText(item.content || '');
+              cbtn.textContent = 'Copied';
+              setTimeout(function () { cbtn.textContent = 'Copy Text'; }, 1200);
+            });
+            card.appendChild(cbtn);
+          } else {
+            var title = document.createElement('p');
+            title.style.cssText = 'margin:0 0 10px;font-weight:600;font-size:14px;';
+            title.textContent = item.name;
+            card.appendChild(title);
+            var dl = document.createElement('a');
+            dl.href = item.download_url || item.share_url || '#';
+            dl.className = 'btn-secondary';
+            dl.style.cssText = 'min-height:34px;font-size:12px;margin-right:8px;';
+            dl.textContent = 'Download File';
+            card.appendChild(dl);
+          }
+          feed.appendChild(card);
+        });
+      }
+
+      function poll() {
+        if (document.hidden) return;
+        fetch('/api/room/' + encodeURIComponent(ROOM_CODE) + '/items')
+          .then(function (r) { return r.json(); })
+          .then(function (d) { if (d && Array.isArray(d.items)) renderItems(d.items); })
+          .catch(function () {});
+      }
+
+      document.getElementById('roomSendForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var textEl = document.getElementById('roomTextInput');
+        var text = textEl.value.trim();
+        if (!text) return;
+        statusEl.textContent = 'Sending...';
+        fetch('/api/room/' + encodeURIComponent(ROOM_CODE) + '/items', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind: 'text', sender: devInput.value.trim() || 'Device', name: 'Snippet', content: text })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function () {
+            textEl.value = '';
+            statusEl.textContent = 'Sent · synced to paired devices';
+            poll();
+          });
+      });
+
+      document.getElementById('roomFileInput').addEventListener('change', function (e) {
+        var f = e.target.files && e.target.files[0];
+        if (!f) return;
+        statusEl.textContent = 'Uploading ' + f.name + '...';
+        var fd = new FormData();
+        fd.append('mode', 'file');
+        fd.append('expire', '1h');
+        fd.append('file', f);
+        fetch('/upload', { method: 'POST', body: fd })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            var up = d.uploads && d.uploads[0];
+            if (!up) throw new Error(d.error || 'Upload failed');
+            return fetch('/api/room/' + encodeURIComponent(ROOM_CODE) + '/items', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ kind: 'file', sender: devInput.value.trim() || 'Device', name: up.name || f.name, share_key: up.key })
+            });
+          })
+          .then(function () {
+            statusEl.textContent = 'File shared to room';
+            poll();
+          })
+          .catch(function (err) { statusEl.textContent = err.message || 'Upload failed'; });
+      });
+
+      poll();
+      setInterval(poll, 1500);
+    })();
+    </script>
+</body>
+</html>

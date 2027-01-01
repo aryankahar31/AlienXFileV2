@@ -315,6 +315,59 @@ html[data-theme="light"] .elory-composer {
   letter-spacing: -0.015em !important;
 }
 
+.quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: var(--space-5);
+  max-width: 560px;
+}
+
+.quick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: border-color var(--dur-micro), color var(--dur-micro), transform var(--dur-immediate);
+}
+
+.quick-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  text-decoration: none;
+  transform: translateY(-1px);
+}
+
+.quick-chip:active {
+  transform: scale(0.97);
+}
+
+.result-instant-qr {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.result-instant-qr img {
+  width: 112px;
+  height: 112px;
+  padding: 6px;
+  background: #FFFFFF;
+  border-radius: var(--radius-sm);
+  flex-shrink: 0;
+}
+
 .elory-footnote {
   margin: var(--space-5) 0 0;
   text-align: center;

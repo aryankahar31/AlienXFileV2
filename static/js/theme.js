@@ -50,6 +50,9 @@
     if (btn) {
       btn.addEventListener('click', toggleTheme);
     }
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(function () {});
+    }
   });
 
   window.AlienXTheme = { apply: applyTheme, toggle: toggleTheme, get: getPreferredTheme };

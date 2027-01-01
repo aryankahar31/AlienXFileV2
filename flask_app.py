@@ -562,7 +562,7 @@ def share_details(row, page=False):
 
 
 def save_share(kind, name, size, expires, content=None, url=None, provider=None,
-               custom_key=None, salt=None, iv=None, is_encrypted=False):
+               custom_key=None, salt=None, iv=None, is_encrypted=False, burn_after_download=False):
     db = get_db()
     cleanup_expired(db)
     with transaction(db):
@@ -580,9 +580,19 @@ def save_share(kind, name, size, expires, content=None, url=None, provider=None,
                 return None
         else:
             raise ValueError('No share code available. Try again later.')
+    burn_flag = bool(burn_after_download)
+    if not burn_flag:
+        try:
+            burn_flag = request.form.get('burnAfterDownload') == '1'
+        except RuntimeError:
+            burn_flag = False
+    if burn_flag:
+        mark_burn_after_download(db, key)
     row = query(db, 'SELECT * FROM shares WHERE key = ?', (key,)).fetchone()
     details = share_details(row)
     details.pop('content')
+    if burn_flag:
+        details['burn_after_download'] = True
     return details
 
 
@@ -1108,10 +1118,13 @@ def download_share(key):
     if row['expires'] <= time.time():
         cleanup_expired(db)
         return error_response('This share has expired. Ask the sender to upload it again.', 410)
+    burned = is_burn_after_download(db, key)
     if request.endpoint == 'download_direct' and row['type'] == 'file':
         if row['provider'] == 'litterbox':
             if not re.fullmatch(LITTERBOX_URL_RE, row['url'] or ''):
                 return error_response('This file has an invalid storage link. Ask the sender to share it again.', 502)
+            if burned:
+                consume_burn_share(db, row)
             return redirect(row['url'])
         if row['provider'] != 'vercel':
             return error_response('This file has an unknown storage provider. Ask the sender to share it again.', 502)
@@ -1124,6 +1137,8 @@ def download_share(key):
         if upstream.status_code != 200:
             upstream.close()
             return error_response('This file is unavailable from storage. Ask the sender to share it again.', 502)
+        if burned:
+            consume_burn_share(db, row)
         response = Response(upstream.iter_content(chunk_size=64 * 1024), content_type='application/octet-stream')
         response.headers.set('Content-Disposition', 'attachment', filename=secure_filename(row['name']) or 'download')
         response.headers['Content-Length'] = str(row['size'])
@@ -1139,6 +1154,10 @@ def download_share(key):
         share = share_details(row, page=True)
     except ValueError:
         return error_response('Folder data is corrupt.', 500)
+    if burned:
+        share['burn_after_download'] = True
+        if row['type'] == 'text':
+            consume_burn_share(db, row)
     return render_template('download.html', share=share)
 
 
@@ -1502,8 +1521,15 @@ def database_error(exc):
     return error_response('Share storage is temporarily unavailable. Please try again later.', 503)
 
 
-# MCP blueprint imported last: mcp.py imports flask_app at its own end, so the
-# circular reference resolves here once every flask_app name it needs exists.
+# MCP & Feature blueprints imported last so circular imports resolve cleanly.
 from mcp import LOOKUP_TOOLS, mcp_bp, mcp_rpc_error, mcp_rpc_id, mcp_request_payload  # noqa: E402
+from features import (  # noqa: E402
+    consume_burn_share,
+    ensure_feature_tables,
+    features_bp,
+    is_burn_after_download,
+    mark_burn_after_download,
+)
 
 app.register_blueprint(mcp_bp)
+app.register_blueprint(features_bp)

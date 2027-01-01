@@ -81,6 +81,32 @@
       new MutationObserver(function () {
         if (!resultEl.hidden && resultEl.children.length > 0) {
           emit('complete', { progress: 1, payload: 'Share ready' });
+          // Inject instant phone-scannable QR code on every completed share card
+          resultEl.querySelectorAll('a[href*="/share/"]').forEach(function (link) {
+            var card = link.closest('div') || resultEl;
+            if (card.querySelector('.result-instant-qr')) return;
+            var match = (link.getAttribute('href') || '').match(/\/share\/([A-Za-z0-9]{3,20})/);
+            if (!match) return;
+            var key = match[1];
+            var qrWrap = document.createElement('div');
+            qrWrap.className = 'result-instant-qr';
+            var img = document.createElement('img');
+            img.src = '/qr/' + encodeURIComponent(key);
+            img.alt = 'QR code for share ' + key;
+            var caption = document.createElement('div');
+            var strong = document.createElement('strong');
+            strong.style.cssText = 'display:block;font-size:13px;margin-bottom:4px;';
+            strong.textContent = 'Scan on phone for instant download';
+            var small = document.createElement('small');
+            small.className = 'notice';
+            small.style.margin = '0';
+            small.textContent = 'Short code: ' + key;
+            caption.appendChild(strong);
+            caption.appendChild(small);
+            qrWrap.appendChild(img);
+            qrWrap.appendChild(caption);
+            card.appendChild(qrWrap);
+          });
         }
       }).observe(resultEl, { childList: true, attributes: true, attributeFilter: ['hidden'] });
     }

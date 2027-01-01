@@ -10,6 +10,7 @@
     <meta name="robots" content="index, follow">
     <meta name="theme-color" content="#000000">
     <link rel="canonical" href="{{ site_url }}">
+    <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
     <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="AlienXFile">
@@ -42,9 +43,10 @@
 
             <nav class="site-nav" aria-label="Primary">
                 <a href="/" aria-current="page">Send</a>
+                <a href="/room">Live Room</a>
+                <a href="/request">Request Files</a>
                 <a href="/download">Receive</a>
-                <a href="#developers">MCP</a>
-                <a href="/privacy">Privacy</a>
+                <a href="#developers">CLI &amp; MCP</a>
             </nav>
 
             <div class="nav-actions">
@@ -136,6 +138,13 @@
                             <summary>Advanced options</summary>
                             <div class="advanced-inner">
                                 <div class="separate-code-section">
+                                    <label class="separate-code-toggle" for="burnAfterDownload">
+                                        <input type="checkbox" id="burnAfterDownload" name="burnAfterDownload" value="1">
+                                        <span>Burn after download (one-time self-destruct)</span>
+                                    </label>
+                                    <p class="notice">Immediately deletes the share after the first download or view. Truly leave less behind.</p>
+                                </div>
+                                <div class="separate-code-section">
                                     <label class="separate-code-toggle" for="separateCodes">
                                         <input type="checkbox" id="separateCodes">
                                         <span>Upload each file with a separate code</span>
@@ -179,9 +188,15 @@
                 </div>
             </div>
 
+            <div class="quick-chips" aria-label="Quick tools">
+                <a href="/room" class="quick-chip">My Devices / Live Room</a>
+                <a href="/request" class="quick-chip">Request Files Link</a>
+                <a href="/download" class="quick-chip">Open Share Code</a>
+                <a href="#developers" class="quick-chip">Rust CLI (axf)</a>
+            </div>
+
             <p class="elory-footnote">
-                No account required · Temporary sharing, not a backup ·
-                <a href="/download">Have a code? Open Share →</a>
+                No account required · Installable PWA (Android Share menu) · Temporary sharing, not a backup
             </p>
         </section>
 

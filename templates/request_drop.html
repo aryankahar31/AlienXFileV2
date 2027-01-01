@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>AlienXFile — {{ req.title }}</title>
+    <meta name="robots" content="noindex, nofollow, noarchive">
+    <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
+    <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/singularity-portal.js') }}" defer></script>
+</head>
+<body class="dark">
+    <canvas id="singularityCanvas" class="sky-canvas" aria-hidden="true"></canvas>
+
+    <header class="site-header site-header--transparent">
+        <div class="site-header-inner">
+            <a href="/" class="brand-mark"><span class="brand-emblem" aria-hidden="true">X</span><span>AlienXFile</span></a>
+            <nav class="site-nav" aria-label="Primary">
+                <a href="/">Send</a>
+                <a href="/room">Live Room</a>
+                <a href="/request">Request Files</a>
+                <a href="/download">Receive</a>
+            </nav>
+            <div class="nav-actions">
+                <button type="button" class="theme-toggle-btn" id="darkToggle" aria-label="Switch to light theme" aria-pressed="true"><span class="theme-label">Light</span></button>
+            </div>
+        </div>
+    </header>
+
+    <main class="narrow-shell">
+        <section class="surface-card">
+            <div class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span><span>{{ 'Collector Inbox' if is_manager else 'File Submission' }}</span></div>
+            <h1 style="margin:0 0 8px;font-family:var(--font-display);font-size:2rem;letter-spacing:-0.03em;">{{ req.title }}</h1>
+            {% if req.description %}
+            <p class="notice" style="margin-bottom:20px;">{{ req.description }}</p>
+            {% endif %}
+
+            {% if is_manager %}
+            <h2 style="font-family:var(--font-mono);font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--text-muted);margin:16px 0 12px;">Received Submissions ({{ submissions|length }})</h2>
+            {% if submissions %}
+            <div style="display:grid;gap:10px;">
+                {% for s in submissions %}
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border:1px solid var(--border-subtle);border-radius:var(--radius-md);background:var(--bg-canvas);">
+                    <div>
+                        <strong style="display:block;font-size:14px;">{{ s.filename }}</strong>
+                        <small class="notice" style="margin:0;">From: {{ s.sender_name }} · {{ s.size|filesizeformat }}</small>
+                    </div>
+                    <a href="{{ s.download_url }}" class="btn-secondary" style="min-height:36px;font-size:12.5px;">Download</a>
+                </div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p class="notice">No files submitted yet. Share <code>{{ request.url_root }}r/{{ req.code }}</code> to start collecting files.</p>
+            {% endif %}
+            {% else %}
+            <form id="dropSubmitForm" style="display:grid;gap:14px;">
+                <div>
+                    <label for="senderName" style="display:block;font-size:13px;font-weight:600;margin-bottom:6px;">Your name or roll number</label>
+                    <input type="text" id="senderName" class="field-input" placeholder="e.g. Aryan Kahar" maxlength="60" required>
+                </div>
+                <div>
+                    <label for="dropFile" style="display:block;font-size:13px;font-weight:600;margin-bottom:6px;">Select file to submit</label>
+                    <input type="file" id="dropFile" class="field-input" style="padding-top:9px;" required>
+                </div>
+                <button type="submit" class="btn-primary elory-pill-cta">Upload Submission</button>
+                <p id="dropStatus" class="notice" role="status" aria-live="polite"></p>
+            </form>
+            <script>
+            document.getElementById('dropSubmitForm').addEventListener('submit', function (e) {
+              e.preventDefault();
+              var file = document.getElementById('dropFile').files[0];
+              var sender = document.getElementById('senderName').value.trim();
+              var status = document.getElementById('dropStatus');
+              if (!file) return;
+              status.textContent = 'Uploading ' + file.name + '...';
+              var fd = new FormData();
+              fd.append('mode', 'file');
+              fd.append('expire', '72h');
+              fd.append('file', file);
+              fetch('/upload', { method: 'POST', body: fd })
+                .then(function (r) { return r.json(); })
+                .then(function (d) {
+                  var up = d.uploads && d.uploads[0];
+                  if (!up) throw new Error(d.error || 'Upload failed');
+                  return fetch('/api/request/{{ req.code }}/submit', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ share_key: up.key, sender_name: sender, filename: up.name || file.name, size: up.size || file.size })
+                  });
+                })
+                .then(function (r) { return r.json(); })
+                .then(function (res) {
+                  if (!res.ok) throw new Error(res.error || 'Submit failed');
+                  status.textContent = 'Submitted successfully! Your file has been delivered privately.';
+                  document.getElementById('dropSubmitForm').reset();
+                })
+                .catch(function (err) { status.textContent = err.message || 'Submission failed.'; });
+            });
+            </script>
+            {% endif %}
+        </section>
+    </main>
+</body>
+</html>
