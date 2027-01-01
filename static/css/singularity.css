@@ -208,6 +208,130 @@ a:hover {
   text-decoration: none;
 }
 
+/* ── Full-Viewport Elory-Inspired Sky & Centered Hero Composition ─────────── */
+
+.sky-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.site-header,
+.page-shell,
+.site-footer,
+.narrow-shell {
+  position: relative;
+  z-index: 1;
+}
+
+.site-header--transparent {
+  border-bottom-color: transparent;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.elory-shell {
+  max-width: 1080px;
+  padding-top: var(--space-4);
+}
+
+.elory-hero {
+  min-height: calc(100vh - 88px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: var(--space-10);
+}
+
+.elory-constellation-spacer {
+  height: clamp(118px, 19vh, 195px);
+  width: 100%;
+  pointer-events: none;
+}
+
+.elory-heading-block {
+  text-align: center;
+  margin-bottom: var(--space-6);
+}
+
+.elory-heading-block h1 {
+  margin: 0 0 8px;
+  font-family: var(--font-display);
+  font-size: clamp(2.4rem, 5.2vw, 3.6rem);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1.02;
+  color: var(--text-primary);
+}
+
+.elory-subtitle {
+  margin: 0;
+  font-size: 16px;
+  color: var(--text-secondary);
+  letter-spacing: -0.01em;
+}
+
+.elory-composer {
+  width: 100%;
+  max-width: 560px;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--bg-surface) 84%, transparent);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 32px 70px -30px rgba(0, 0, 0, 0.95);
+}
+
+html[data-theme="light"] .elory-composer {
+  border-color: var(--border-subtle);
+  box-shadow: var(--shadow-surface);
+}
+
+.elory-pill-cta {
+  border-radius: var(--radius-pill) !important;
+  min-height: 50px !important;
+  font-size: 15.5px !important;
+  letter-spacing: -0.015em !important;
+}
+
+.elory-footnote {
+  margin: var(--space-5) 0 0;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.elory-footnote a {
+  color: var(--text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.elory-footnote a:hover {
+  color: var(--text-primary);
+}
+
+.section-header--centered {
+  margin-left: auto;
+  margin-right: auto;
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  .elory-constellation-spacer {
+    height: 112px;
+  }
+
+  .elory-composer {
+    border-radius: 18px;
+  }
+}
+
 /* ── Main Shell & Hero Workspace ─────────────────────────────────────────── */
 
 .page-shell {

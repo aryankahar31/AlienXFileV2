@@ -2,12 +2,13 @@
 <html lang="en" data-theme="dark">
 <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     {% set page_title = 'AlienXFile - Temporary File & Text Sharing' %}
     {% set description = 'Share files and text with AlienXFile using short codes and links. No account needed. Choose an expiration from one hour to three days.' %}
     <title>{{ page_title }}</title>
     <meta name="description" content="{{ description }}">
     <meta name="robots" content="index, follow">
+    <meta name="theme-color" content="#000000">
     <link rel="canonical" href="{{ site_url }}">
     <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
     <meta property="og:type" content="website">
@@ -29,20 +30,20 @@
     <script src="{{ url_for('static', filename='js/singularity-portal.js') }}" defer></script>
 </head>
 <body class="dark">
+    <canvas id="singularityCanvas" class="sky-canvas" aria-hidden="true"></canvas>
     <a class="skip-link" href="#mainContent">Skip to transfer workspace</a>
 
-    <header class="site-header">
+    <header class="site-header site-header--transparent">
         <div class="site-header-inner">
             <a href="/" class="brand-mark" aria-label="AlienXFile Home">
                 <span class="brand-emblem" aria-hidden="true">X</span>
                 <span>AlienXFile</span>
-                <span class="brand-tag">ALIENXCODE</span>
             </a>
 
             <nav class="site-nav" aria-label="Primary">
                 <a href="/" aria-current="page">Send</a>
                 <a href="/download">Receive</a>
-                <a href="#developers">Developers &amp; MCP</a>
+                <a href="#developers">MCP</a>
                 <a href="/privacy">Privacy</a>
             </nav>
 
@@ -55,213 +56,169 @@
         </div>
     </header>
 
-    <main id="mainContent" class="page-shell">
-        <section class="hero-grid" aria-label="File transfer workspace">
-            <div class="workspace-column">
-                <div class="hero-copy">
-                    <div class="eyebrow">
-                        <span class="eyebrow-dot" aria-hidden="true"></span>
-                        <h1>AlienXFile</h1>
-                        <span>· Zero-account ephemeral transfer</span>
-                    </div>
-                    <p class="hero-title">
-                        Share anything.<br>
-                        <span class="accent-line">Leave less behind.</span>
-                    </p>
-                    <p class="hero-subtitle">
-                        Send files up to 1 GB, multi-file batches, or text with a short share code. Optional browser-side AES-256-GCM encryption keeps your password on your device. Everything expires automatically.
-                    </p>
-                </div>
+    <main id="mainContent" class="page-shell elory-shell">
+        <section class="elory-hero" aria-label="File transfer workspace">
+            <div class="elory-constellation-spacer" aria-hidden="true"></div>
 
-                <div class="composer-surface">
-                    <noscript><p class="notice is-warn">JavaScript is required for uploads. Enable it and reload.</p></noscript>
+            <div class="elory-heading-block">
+                <h1>AlienXFile</h1>
+                <p class="elory-subtitle">Share anything. Leave less behind.</p>
+            </div>
 
-                    <form id="uploadForm" action="/upload" method="post" enctype="multipart/form-data"
-                          data-max-bytes="{{ upload_max_bytes }}" data-limit-label="1 GB"
-                          data-litterbox-max-bytes="{{ litterbox_max_bytes }}"
-                          data-max-text-length="{{ max_text_length }}">
-                        <input type="hidden" name="storageProvider" id="storageProvider" value="vercel">
+            <div class="composer-surface elory-composer">
+                <noscript><p class="notice is-warn">JavaScript is required for uploads. Enable it and reload.</p></noscript>
 
-                        <fieldset id="uploadControls" disabled>
-                            <legend class="visually-hidden">Share files or text</legend>
+                <form id="uploadForm" action="/upload" method="post" enctype="multipart/form-data"
+                      data-max-bytes="{{ upload_max_bytes }}" data-limit-label="1 GB"
+                      data-litterbox-max-bytes="{{ litterbox_max_bytes }}"
+                      data-max-text-length="{{ max_text_length }}">
+                    <input type="hidden" name="storageProvider" id="storageProvider" value="vercel">
 
-                            <fieldset class="mode-switch mode-switch--three">
-                                <legend class="visually-hidden">Share mode</legend>
-                                <input type="radio" id="modeFile" name="mode" value="file" checked>
-                                <label for="modeFile">File</label>
-                                <input type="radio" id="modeFolder" name="mode" value="folder">
-                                <label for="modeFolder">Folder</label>
-                                <input type="radio" id="modeText" name="mode" value="text">
-                                <label for="modeText">Text</label>
-                            </fieldset>
+                    <fieldset id="uploadControls" disabled>
+                        <legend class="visually-hidden">Share files or text</legend>
 
-                            <div id="fileInputContainer">
-                                <label for="fileInput" id="fileInputLabel">
-                                    <span class="dropzone-icon" aria-hidden="true">
-                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                                    </span>
-                                    <span id="fileInputText">Drop files here or click to browse</span>
-                                    <small>Up to 1 GB per file · Paste clipboard images with Ctrl+V / ⌘V</small>
-                                </label>
-                                <input type="file" name="file" id="fileInput" multiple required aria-describedby="fileLimits" />
-
-                                <div class="composer-meta-row">
-                                    <p class="notice" id="fileLimits" aria-live="polite">Up to 1 GB per file.</p>
-                                    <p class="notice paste-hint" id="pasteHint">Blocked: {{ banned_exts | join(', ') }}</p>
-                                </div>
-                                <p class="notice" id="storageNote" hidden>Large file detected. It will be uploaded to temporary third-party storage.</p>
-                                <p class="notice" id="multiFileNote" hidden aria-live="polite"></p>
-                                <ul id="selectedFiles" aria-label="Selected files"></ul>
-                            </div>
-
-                            <div id="textInputContainer" hidden>
-                                <label for="textInput">Text or URL to share</label>
-                                <textarea name="text" id="textInput" placeholder="Paste code, notes, or a link..." disabled aria-describedby="textLimit"></textarea>
-                                <p class="notice" id="textLimit">Max {{ max_text_length }} characters.</p>
-                                <div class="url-preview" id="urlPreview" hidden>
-                                    <h4 class="url-preview-title" id="urlPreviewTitle"></h4>
-                                    <p class="url-preview-desc" id="urlPreviewDesc"></p>
-                                </div>
-                            </div>
-
-                            <div class="expire-section">
-                                <label>Automatic expiration</label>
-                                <div class="expire-presets" role="radiogroup" aria-label="Expiration time">
-                                    <button type="button" class="preset-btn active" data-expire="1h" role="radio" aria-checked="true">1 Hour</button>
-                                    <button type="button" class="preset-btn" data-expire="12h" role="radio" aria-checked="false">12 Hours</button>
-                                    <button type="button" class="preset-btn" data-expire="24h" role="radio" aria-checked="false">1 Day</button>
-                                    <button type="button" class="preset-btn" data-expire="72h" role="radio" aria-checked="false">3 Days</button>
-                                </div>
-                                <select name="expire" id="expire" hidden>
-                                    <option value="1h" selected>1 Hour</option>
-                                    <option value="12h">12 Hours</option>
-                                    <option value="24h">1 Day</option>
-                                    <option value="72h">3 Days</option>
-                                </select>
-                            </div>
-
-                            <details class="advanced-section">
-                                <summary>Advanced options</summary>
-                                <div class="advanced-inner">
-                                    <div class="separate-code-section">
-                                        <label class="separate-code-toggle" for="separateCodes">
-                                            <input type="checkbox" id="separateCodes">
-                                            <span>Upload each file with a separate code</span>
-                                        </label>
-                                        <p class="notice" id="separateCodesHint">Generate a separate share code and link for every file instead of sharing all files under one code. Applies to the File tab; folder uploads always share one code.</p>
-                                    </div>
-                                    <div class="password-section">
-                                        <label for="sharePassword">Password protection (browser-side AES-256-GCM)</label>
-                                        <input type="password" id="sharePassword" name="sharePassword" placeholder="Leave empty for unencrypted share" autocomplete="new-password">
-                                        <p class="notice">Encrypts content in your browser with PBKDF2-SHA256 (100,000 iterations) before upload. Password never leaves your device.</p>
-                                        <p class="notice" id="passwordNotice" hidden aria-live="polite"></p>
-                                    </div>
-                                    <div class="custom-code-section">
-                                        <label for="customCode">Custom share code (optional)</label>
-                                        <input type="text" id="customCode" name="customCode" pattern="[A-Za-z0-9]{3,20}" maxlength="20" placeholder="e.g. build2027, teamdrop" inputmode="text" autocomplete="off">
-                                        <p class="notice">3–20 alphanumeric characters. Leave empty for a random 5-digit code.</p>
-                                    </div>
-                                </div>
-                            </details>
-
-                            <div class="composer-actions">
-                                <button type="submit">Create Transfer</button>
-                            </div>
+                        <fieldset class="mode-switch mode-switch--three">
+                            <legend class="visually-hidden">Share mode</legend>
+                            <input type="radio" id="modeFile" name="mode" value="file" checked>
+                            <label for="modeFile">File</label>
+                            <input type="radio" id="modeFolder" name="mode" value="folder">
+                            <label for="modeFolder">Folder</label>
+                            <input type="radio" id="modeText" name="mode" value="text">
+                            <label for="modeText">Text</label>
                         </fieldset>
 
-                        <button type="button" id="cancelUpload" hidden style="margin-top:10px;width:100%;">Cancel Transfer</button>
-                        <p id="cancelNotice" class="notice" hidden>Cancel stops this request. The server may already have stored completed chunks.</p>
-                    </form>
+                        <div id="fileInputContainer">
+                            <label for="fileInput" id="fileInputLabel">
+                                <span class="dropzone-icon" aria-hidden="true">
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                                </span>
+                                <span id="fileInputText">Drop files here or click to browse</span>
+                                <small>Up to 1 GB per file · Ctrl+V / ⌘V to paste images</small>
+                            </label>
+                            <input type="file" name="file" id="fileInput" multiple required aria-describedby="fileLimits" />
 
-                    <div class="transfer-hud">
-                        <p id="uploadStatus" role="status" aria-live="polite" aria-atomic="true">Ready to share.</p>
-                        <progress id="uploadProgress" max="100" value="0" aria-label="Upload progress" hidden></progress>
-                    </div>
+                            <div class="composer-meta-row">
+                                <p class="notice" id="fileLimits" aria-live="polite">Up to 1 GB per file.</p>
+                                <p class="notice paste-hint" id="pasteHint">Blocked: {{ banned_exts | join(', ') }}</p>
+                            </div>
+                            <p class="notice" id="storageNote" hidden>Large file detected. It will be uploaded to temporary third-party storage.</p>
+                            <p class="notice" id="multiFileNote" hidden aria-live="polite"></p>
+                            <ul id="selectedFiles" aria-label="Selected files"></ul>
+                        </div>
 
-                    <p class="notice">Temporary sharing, not a backup. Anyone with an unencrypted code or link can access the content until it expires.</p>
+                        <div id="textInputContainer" hidden>
+                            <label for="textInput">Text or URL to share</label>
+                            <textarea name="text" id="textInput" placeholder="Paste code, notes, or a link..." disabled aria-describedby="textLimit"></textarea>
+                            <p class="notice" id="textLimit">Max {{ max_text_length }} characters.</p>
+                            <div class="url-preview" id="urlPreview" hidden>
+                                <h4 class="url-preview-title" id="urlPreviewTitle"></h4>
+                                <p class="url-preview-desc" id="urlPreviewDesc"></p>
+                            </div>
+                        </div>
 
-                    <section id="result" aria-label="Upload results" hidden></section>
+                        <div class="expire-section">
+                            <label>Expires after</label>
+                            <div class="expire-presets" role="radiogroup" aria-label="Expiration time">
+                                <button type="button" class="preset-btn active" data-expire="1h" role="radio" aria-checked="true">1 Hour</button>
+                                <button type="button" class="preset-btn" data-expire="12h" role="radio" aria-checked="false">12 Hours</button>
+                                <button type="button" class="preset-btn" data-expire="24h" role="radio" aria-checked="false">1 Day</button>
+                                <button type="button" class="preset-btn" data-expire="72h" role="radio" aria-checked="false">3 Days</button>
+                            </div>
+                            <select name="expire" id="expire" hidden>
+                                <option value="1h" selected>1 Hour</option>
+                                <option value="12h">12 Hours</option>
+                                <option value="24h">1 Day</option>
+                                <option value="72h">3 Days</option>
+                            </select>
+                        </div>
 
-                    <div class="history-section" id="uploadHistory">
-                        <h3 class="history-title">Recent Local Transfers (Browser Only)</h3>
-                        <div class="history-list" id="historyList"></div>
-                        <button type="button" class="history-clear-btn" id="historyClear" hidden>Clear Local History</button>
-                    </div>
+                        <details class="advanced-section">
+                            <summary>Advanced options</summary>
+                            <div class="advanced-inner">
+                                <div class="separate-code-section">
+                                    <label class="separate-code-toggle" for="separateCodes">
+                                        <input type="checkbox" id="separateCodes">
+                                        <span>Upload each file with a separate code</span>
+                                    </label>
+                                    <p class="notice" id="separateCodesHint">Generate a separate share code and link for every file instead of sharing all files under one code. Applies to the File tab; folder uploads always share one code.</p>
+                                </div>
+                                <div class="password-section">
+                                    <label for="sharePassword">Password protection (optional)</label>
+                                    <input type="password" id="sharePassword" name="sharePassword" placeholder="Encrypt in browser with AES-256-GCM" autocomplete="new-password">
+                                    <p class="notice">Encrypts locally via PBKDF2-SHA256 (100k iterations). Password never leaves your device.</p>
+                                    <p class="notice" id="passwordNotice" hidden aria-live="polite"></p>
+                                </div>
+                                <div class="custom-code-section">
+                                    <label for="customCode">Custom share code (optional)</label>
+                                    <input type="text" id="customCode" name="customCode" pattern="[A-Za-z0-9]{3,20}" maxlength="20" placeholder="e.g. drop2027" inputmode="text" autocomplete="off">
+                                    <p class="notice">3–20 alphanumeric characters. Leave empty for a random 5-digit code.</p>
+                                </div>
+                            </div>
+                        </details>
+
+                        <div class="composer-actions">
+                            <button type="submit" class="elory-pill-cta">Create Transfer</button>
+                        </div>
+                    </fieldset>
+
+                    <button type="button" id="cancelUpload" hidden style="margin-top:10px;width:100%;">Cancel Transfer</button>
+                    <p id="cancelNotice" class="notice" hidden>Cancel stops this request. The server may already have stored completed chunks.</p>
+                </form>
+
+                <div class="transfer-hud">
+                    <p id="uploadStatus" role="status" aria-live="polite" aria-atomic="true">Ready to share.</p>
+                    <progress id="uploadProgress" max="100" value="0" aria-label="Upload progress" hidden></progress>
+                </div>
+
+                <section id="result" aria-label="Upload results" hidden></section>
+
+                <div class="history-section" id="uploadHistory">
+                    <h3 class="history-title">Recent Local Transfers</h3>
+                    <div class="history-list" id="historyList"></div>
+                    <button type="button" class="history-clear-btn" id="historyClear" hidden>Clear Local History</button>
                 </div>
             </div>
 
-            <aside class="portal-column" aria-label="SINGULARITY transfer visualizer">
-                <div class="portal-stage" id="singularityStage" data-state="idle">
-                    <canvas id="singularityCanvas" aria-hidden="true"></canvas>
-                    <div class="portal-hud-top">
-                        <span class="portal-badge">
-                            <span class="portal-state-dot" aria-hidden="true"></span>
-                            <span data-portal-state-label>IDLE · HELIX</span>
-                        </span>
-                        <span class="portal-renderer-tag" data-portal-renderer>SINGULARITY</span>
-                    </div>
-                    <div class="portal-hud-bottom">
-                        <div class="portal-metric">
-                            <span class="portal-metric-label">Payload</span>
-                            <span class="portal-metric-val" data-portal-payload>None</span>
-                        </div>
-                        <div class="portal-metric">
-                            <span class="portal-metric-label">Progress</span>
-                            <span class="portal-metric-val" data-portal-progress>—</span>
-                        </div>
-                        <div class="portal-metric">
-                            <span class="portal-metric-label">Crypto</span>
-                            <span class="portal-metric-val">AES-256-GCM</span>
-                        </div>
-                    </div>
-                </div>
-
-                <a href="/download" class="receive-card download-cta">
-                    <div>
-                        <strong>Have a share code? Receive a transfer</strong>
-                        <small>Open files, folders, ZIP bundles, or encrypted text directly by code.</small>
-                    </div>
-                    <span class="receive-arrow" aria-hidden="true">→</span>
-                </a>
-            </aside>
+            <p class="elory-footnote">
+                No account required · Temporary sharing, not a backup ·
+                <a href="/download">Have a code? Open Share →</a>
+            </p>
         </section>
 
         <section class="section-block reveal-on-scroll" aria-labelledby="workflowHeading">
-            <div class="section-header">
-                <div class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span><span>Architecture</span></div>
-                <h2 id="workflowHeading" class="section-title">Built for fast handoffs without persistent footprints.</h2>
-                <p class="section-lead">Every transfer is anonymous, time-bounded, and isolated behind strict HTTP security headers and rate limits.</p>
+            <div class="section-header section-header--centered">
+                <h2 id="workflowHeading" class="section-title">Fast handoffs without persistent footprints.</h2>
+                <p class="section-lead">Anonymous, time-bounded transfers isolated behind strict HTTP security headers and browser-side encryption.</p>
             </div>
 
             <div class="architecture-grid">
                 <article class="arch-card">
-                    <div class="arch-index">01 / INGEST</div>
+                    <div class="arch-index">01</div>
                     <h3>Single, multi-file, or folder</h3>
-                    <p>Upload up to 1 GB per file or up to 50 files in a single share code with automatic ZIP packaging or separate-code mode.</p>
+                    <p>Upload up to 1 GB per file or up to 50 files in one share code with automatic ZIP packaging or separate-code mode.</p>
                 </article>
                 <article class="arch-card">
-                    <div class="arch-index">02 / CRYPTO</div>
-                    <h3>Optional browser encryption</h3>
-                    <p>Password-protected files, text, and EFM1 folder batches encrypt locally via Web Crypto AES-256-GCM and PBKDF2-SHA256 before upload.</p>
+                    <div class="arch-index">02</div>
+                    <h3>Browser AES-256-GCM</h3>
+                    <p>Password-protected files, text, and EFM1 folder batches encrypt locally before upload. Passwords never reach the server.</p>
                 </article>
                 <article class="arch-card">
-                    <div class="arch-index">03 / EXPIRY</div>
+                    <div class="arch-index">03</div>
                     <h3>Automatic expiration</h3>
                     <p>Choose 1 hour, 12 hours, 1 day, or 3 days. Expired shares immediately return HTTP 410 Gone and are purged during cleanup.</p>
                 </article>
                 <article class="arch-card">
-                    <div class="arch-index">04 / PRIVACY</div>
-                    <h3>No accounts, no trackers</h3>
-                    <p>Zero cookies, zero ads, zero analytics. Private share pages send <code>Cache-Control: no-store</code> and <code>X-Robots-Tag: noindex</code>.</p>
+                    <div class="arch-index">04</div>
+                    <h3>Zero tracking</h3>
+                    <p>No cookies, no ads, no analytics. Private share pages send <code>Cache-Control: no-store</code> and <code>X-Robots-Tag: noindex</code>.</p>
                 </article>
             </div>
         </section>
 
         <section id="developers" class="section-block reveal-on-scroll" aria-labelledby="developersHeading">
-            <div class="section-header">
-                <div class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span><span>Developers &amp; AI Agents</span></div>
+            <div class="section-header section-header--centered">
                 <h2 id="developersHeading" class="section-title">Stateless MCP JSON-RPC 2.0 integration.</h2>
-                <p class="section-lead">AlienXFile includes a built-in Model Context Protocol endpoint (<code>POST /mcp</code>, enabled when <code>ALIENX_MCP_ENABLED=1</code>) with bearer authentication and per-IP/global daily byte budgets.</p>
+                <p class="section-lead">Built-in Model Context Protocol endpoint (<code>POST /mcp</code>, enabled when <code>ALIENX_MCP_ENABLED=1</code>) with bearer auth and daily byte budgets.</p>
             </div>
 
             <div class="dev-grid">
@@ -272,7 +229,7 @@
                     </div>
                     <div class="dev-fact-item">
                         <h4>Security &amp; Rate Isolation</h4>
-                        <p>Optional <code>MCP_API_KEY</code> bearer auth using constant-time comparison, separate MCP rate buckets, and strict privacy rules (encrypted shares never expose ciphertext over MCP).</p>
+                        <p>Optional <code>MCP_API_KEY</code> bearer auth using constant-time comparison, separate MCP rate buckets, and strict encrypted-share privacy.</p>
                     </div>
                     <div class="dev-fact-item">
                         <h4>Flexible Expiry via MCP</h4>
@@ -307,7 +264,7 @@
 
     <footer class="site-footer">
         <div class="site-footer-inner">
-            <span><strong>ALIENXCODE</strong> · AlienXFile — Temporary file &amp; text sharing</span>
+            <span><strong>ALIENXCODE</strong> · AlienXFile</span>
             <div class="footer-links">
                 <a href="/">Home</a>
                 <a href="/download">Receive</a>

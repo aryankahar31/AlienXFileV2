@@ -1,25 +1,24 @@
 /* ==========================================================================
-   OBSIDIAN — Real-Time Monochrome WebGL2 / GLSL 3D Sculptural Data Portal
-   Inspired by helical depth (aolkkke), upward transfer energy (bqdwuaq),
-   and matte obsidian geometry (poqewfx). Zero external dependencies.
-   States: idle | file_detected | ready | processing | transferring | complete | error
+   OBSIDIAN SKY — Full-Viewport Deep-Space Starfield & Constellation Emblem
+   Inspired by elory.ai: twinkling full-screen stars + star-formed ALIENXCODE X
+   constellation that reacts in real time to upload & transfer states.
+   Zero external dependencies; WebGL2 + Canvas2D + reduced-motion fallback.
    ========================================================================== */
 (function () {
   'use strict';
 
   var STATES = {
-    idle:          { label: 'IDLE · HELIX',           color: [1.0, 1.0, 1.0],       accent: [0.58, 0.58, 0.64],  mode: 0 },
-    file_detected: { label: 'DETECTED · FIELD',       color: [1.0, 1.0, 1.0],       accent: [0.85, 0.85, 0.90],  mode: 1 },
-    ready:         { label: 'READY · LATTICE',        color: [1.0, 1.0, 1.0],       accent: [0.72, 0.72, 0.78],  mode: 2 },
-    processing:    { label: 'PREPARING · CRYPTO',     color: [0.92, 0.92, 0.96],    accent: [0.55, 0.55, 0.62],  mode: 3 },
-    transferring:  { label: 'TRANSFERRING · STREAM',  color: [1.0, 1.0, 1.0],       accent: [0.78, 0.82, 0.88],  mode: 4 },
-    complete:      { label: 'COMPLETE · ALIENXCODE',  color: [1.0, 1.0, 1.0],       accent: [0.92, 0.92, 0.95],  mode: 5 },
-    error:         { label: 'ERROR · HALTED',         color: [0.957, 0.247, 0.369], accent: [0.96, 0.62, 0.04],  mode: 6 }
+    idle:          { mode: 0 },
+    file_detected: { mode: 1 },
+    ready:         { mode: 2 },
+    processing:    { mode: 3 },
+    transferring:  { mode: 4 },
+    complete:      { mode: 5 },
+    error:         { mode: 6 }
   };
 
-  function ObsidianPortal(canvas, stageEl) {
+  function ObsidianSky(canvas) {
     this.canvas = canvas;
-    this.stageEl = stageEl;
     this.stateKey = 'idle';
     this.targetMode = 0;
     this.currentMode = 0;
@@ -28,16 +27,14 @@
     this.rafId = null;
     this.disposed = false;
     this.paused = false;
+    this.isLight = document.documentElement.getAttribute('data-theme') === 'light';
     this.reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.startTime = performance.now();
 
-    this.stateLabelEl = stageEl ? stageEl.querySelector('[data-portal-state-label]') : null;
-    this.rendererEl = stageEl ? stageEl.querySelector('[data-portal-renderer]') : null;
-    this.progressEl = stageEl ? stageEl.querySelector('[data-portal-progress]') : null;
-    this.payloadEl = stageEl ? stageEl.querySelector('[data-portal-payload]') : null;
-
     this.isMobile = window.innerWidth < 768;
-    this.particleCount = this.reducedMotion ? 360 : (this.isMobile ? 750 : 2000);
+    this.bgStars = this.reducedMotion ? 320 : (this.isMobile ? 650 : 1500);
+    this.emblemStars = this.reducedMotion ? 220 : (this.isMobile ? 420 : 900);
+    this.totalStars = this.bgStars + this.emblemStars;
 
     this.gl = null;
     this.ctx2d = null;
@@ -48,6 +45,7 @@
     this._onPointerMove = this.onPointerMove.bind(this);
     this._onVisibility = this.onVisibility.bind(this);
     this._onStateEvent = this.onStateEvent.bind(this);
+    this._onThemeEvent = this.onThemeEvent.bind(this);
     this._onContextLost = this.onContextLost.bind(this);
     this._onContextRestored = this.onContextRestored.bind(this);
     this._tick = this.tick.bind(this);
@@ -55,25 +53,22 @@
     this.init();
   }
 
-  ObsidianPortal.prototype.init = function () {
+  ObsidianSky.prototype.init = function () {
     this.resize();
     if (!this.reducedMotion && this.initWebGL2()) {
-      if (this.rendererEl) this.rendererEl.textContent = 'WebGL2 · ' + this.particleCount + ' pts';
+      // WebGL2 active
     } else {
       this.initCanvas2D();
-      if (this.rendererEl) {
-        this.rendererEl.textContent = this.reducedMotion ? 'Static · Reduced Motion' : 'Canvas2D · Fallback';
-      }
     }
 
     window.addEventListener('resize', this._onResize, { passive: true });
     window.addEventListener('pointermove', this._onPointerMove, { passive: true });
     document.addEventListener('visibilitychange', this._onVisibility);
     window.addEventListener('alienx:state', this._onStateEvent);
+    window.addEventListener('alienx:theme', this._onThemeEvent);
     this.canvas.addEventListener('webglcontextlost', this._onContextLost, false);
     this.canvas.addEventListener('webglcontextrestored', this._onContextRestored, false);
 
-    this.applyHUD();
     if (this.reducedMotion) {
       this.renderFrame(0.0);
     } else {
@@ -81,138 +76,125 @@
     }
   };
 
-  ObsidianPortal.prototype.buildGeometry = function () {
-    var n = this.particleCount;
-    var idlePos = new Float32Array(n * 3);
-    var readyPos = new Float32Array(n * 3);
-    var completePos = new Float32Array(n * 3);
-    var seeds = new Float32Array(n * 3);
+  ObsidianSky.prototype.buildStars = function () {
+    var total = this.totalStars;
+    var bgCount = this.bgStars;
+    var positions = new Float32Array(total * 3); // x, y (NDC -1..1), layer (0=bg, 1=emblem)
+    var seeds = new Float32Array(total * 3);     // twinklePhase, size, speed
 
-    for (var i = 0; i < n; i++) {
-      var frac = i / n;
-      var rSeed = ((i * 1597334677) % 1000) / 1000;
-
-      // STATE 01: 3D Double-Helix Sculptural Ribbon (inspired by aolkkke)
-      var strand = (i % 2) * Math.PI;
-      var turns = 3.2;
-      var angle = frac * Math.PI * 2.0 * turns + strand;
-      var ribbonWidth = (((i * 2654435761) % 100) / 100 - 0.5) * 0.085;
-      var radius = 0.44 + Math.sin(frac * Math.PI) * 0.14;
-      idlePos[i * 3]     = Math.cos(angle) * radius;
-      idlePos[i * 3 + 1] = (frac * 2.0 - 1.0) * 0.82 + ribbonWidth;
-      idlePos[i * 3 + 2] = Math.sin(angle) * radius;
-
-      // STATE 03: Precision Architectural Cube Lattice
-      var edge = i % 12;
-      var t = rSeed * 2.0 - 1.0;
-      var s = 0.52;
-      var rx = 0, ry = 0, rz = 0;
-      if (edge < 4) {
-        rx = (edge % 2 === 0 ? -s : s);
-        ry = (edge < 2 ? -s : s);
-        rz = t * s;
-      } else if (edge < 8) {
-        rx = t * s;
-        ry = ((edge - 4) % 2 === 0 ? -s : s);
-        rz = ((edge - 4) < 2 ? -s : s);
-      } else {
-        rx = ((edge - 8) % 2 === 0 ? -s : s);
-        ry = t * s;
-        rz = ((edge - 8) < 2 ? -s : s);
-      }
-      readyPos[i * 3]     = rx;
-      readyPos[i * 3 + 1] = ry;
-      readyPos[i * 3 + 2] = rz;
-
-      // STATE 06: Sculptural ALIENXCODE X Emblem
-      var arm = i % 2 === 0 ? 1.0 : -1.0;
-      var diag = (rSeed * 2.0 - 1.0) * 0.62;
-      var spread = (((i * 7919) % 100) / 100 - 0.5) * 0.07;
-      completePos[i * 3]     = diag + spread;
-      completePos[i * 3 + 1] = diag * arm - spread * arm;
-      completePos[i * 3 + 2] = (((i * 104729) % 100) / 100 - 0.5) * 0.12;
-
-      seeds[i * 3]     = rSeed;
-      seeds[i * 3 + 1] = angle;
-      seeds[i * 3 + 2] = (i % 7) / 7.0;
+    // Deterministic PRNG for razor-clean repeatable star distribution
+    var s = 421337;
+    function rand() {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
     }
 
-    return { idlePos: idlePos, readyPos: readyPos, completePos: completePos, seeds: seeds };
+    // 1. Deep-space background stars across the entire viewport
+    for (var i = 0; i < bgCount; i++) {
+      positions[i * 3]     = rand() * 2.0 - 1.0;
+      positions[i * 3 + 1] = rand() * 2.0 - 1.0;
+      positions[i * 3 + 2] = 0.0; // background layer
+
+      seeds[i * 3]     = rand() * Math.PI * 2.0;
+      seeds[i * 3 + 1] = 0.55 + Math.pow(rand(), 2.2) * 1.65;
+      seeds[i * 3 + 2] = 0.25 + rand() * 0.9;
+    }
+
+    // 2. Constellation emblem stars forming the crisp ALIENXCODE X + orbital ring
+    // Positioned above the centered title (around y = +0.58 in NDC)
+    for (var j = 0; j < this.emblemStars; j++) {
+      var idx = bgCount + j;
+      var px = 0;
+      var py = 0;
+      if (j < this.emblemStars * 0.72) {
+        // Two precision diagonal strokes forming the X
+        var arm = (j % 2 === 0) ? 1.0 : -1.0;
+        var t = (rand() * 2.0 - 1.0) * 0.145;
+        var thickness = (rand() - 0.5) * 0.022;
+        px = t + thickness;
+        py = t * arm - thickness * arm;
+      } else {
+        // Delicate outer constellation ring framing the X
+        var theta = rand() * Math.PI * 2.0;
+        var rad = 0.195 + (rand() - 0.5) * 0.016;
+        px = Math.cos(theta) * rad;
+        py = Math.sin(theta) * rad;
+      }
+      positions[idx * 3]     = px;
+      positions[idx * 3 + 1] = py;
+      positions[idx * 3 + 2] = 1.0; // constellation emblem layer
+
+      seeds[idx * 3]     = rand() * Math.PI * 2.0;
+      seeds[idx * 3 + 1] = 0.9 + Math.pow(rand(), 1.6) * 1.5;
+      seeds[idx * 3 + 2] = 0.4 + rand() * 0.8;
+    }
+
+    return { positions: positions, seeds: seeds };
   };
 
-  ObsidianPortal.prototype.initWebGL2 = function () {
+  ObsidianSky.prototype.initWebGL2 = function () {
     var gl = this.canvas.getContext('webgl2', { alpha: true, antialias: true, powerPreference: 'high-performance' });
     if (!gl) return false;
     this.gl = gl;
 
     var vsSource = '#version 300 es\n' +
       'precision highp float;\n' +
-      'layout(location=0) in vec3 aIdle;\n' +
-      'layout(location=1) in vec3 aReady;\n' +
-      'layout(location=2) in vec3 aComplete;\n' +
-      'layout(location=3) in vec3 aSeed;\n' +
+      'layout(location=0) in vec3 aPos;\n' +
+      'layout(location=1) in vec3 aSeed;\n' +
       'uniform float uTime;\n' +
       'uniform float uMode;\n' +
       'uniform float uProgress;\n' +
       'uniform vec2 uPointer;\n' +
       'uniform vec2 uResolution;\n' +
-      'uniform vec3 uColorA;\n' +
-      'uniform vec3 uColorB;\n' +
-      'out vec3 vColor;\n' +
+      'uniform float uScrollY;\n' +
       'out float vAlpha;\n' +
-      'mat2 rot(float a){ float c=cos(a), s=sin(a); return mat2(c,-s,s,c); }\n' +
+      'out float vIsEmblem;\n' +
       'void main() {\n' +
-      '  float t = uTime * 0.42;\n' +
-      '  vec3 p = aIdle;\n' +
+      '  float aspect = uResolution.x / max(uResolution.y, 1.0);\n' +
+      '  float isEmblem = aPos.z;\n' +
+      '  vIsEmblem = isEmblem;\n' +
       '  float mDetect = clamp(1.0 - abs(uMode - 1.0), 0.0, 1.0);\n' +
-      '  float mReady  = clamp(1.0 - abs(uMode - 2.0), 0.0, 1.0);\n' +
-      '  float mProc   = clamp(1.0 - abs(uMode - 3.0), 0.0, 1.0);\n' +
       '  float mTrans  = clamp(1.0 - abs(uMode - 4.0), 0.0, 1.0);\n' +
       '  float mComp   = clamp(1.0 - abs(uMode - 5.0), 0.0, 1.0);\n' +
-      '  float mErr    = clamp(1.0 - abs(uMode - 6.0), 0.0, 1.0);\n' +
-      '  p = mix(p, aReady, mReady);\n' +
-      '  p = mix(p, aComplete, mComp);\n' +
-      '  p *= (1.0 + mDetect * 0.18 * sin(t * 2.2 + aSeed.y));\n' +
-      '  if (mProc > 0.01) {\n' +
-      '    float swirl = t * 2.4 + aSeed.x * 6.2831;\n' +
-      '    p.xz = rot(swirl * mProc) * p.xz * (1.0 - 0.28 * mProc);\n' +
+      '  vec2 p = aPos.xy;\n' +
+      '  if (isEmblem < 0.5) {\n' +
+      '    // Subtle cosmic drift + upward stream during transfer\n' +
+      '    float driftY = uTime * (0.006 + mTrans * (0.12 + uProgress * 0.16)) * aSeed.z;\n' +
+      '    p.y = mod(p.y + 1.0 + driftY + uScrollY * 0.00018 * aSeed.z, 2.0) - 1.0;\n' +
+      '    p.x += uPointer.x * 0.015 * aSeed.z;\n' +
+      '    p.y -= uPointer.y * 0.015 * aSeed.z;\n' +
+      '  } else {\n' +
+      '    // Aspect-corrected constellation emblem floating above headline\n' +
+      '    float scale = (uResolution.x < 640.0) ? 0.62 : 0.72;\n' +
+      '    float breath = 1.0 + 0.025 * sin(uTime * 1.1 + aSeed.x) + mDetect * 0.09 + mComp * 0.06;\n' +
+      '    vec2 local = p * scale * breath;\n' +
+      '    // Gentle orbital micro-shimmer\n' +
+      '    float ang = sin(uTime * 0.35) * 0.04 + uPointer.x * 0.08;\n' +
+      '    float c = cos(ang), s = sin(ang);\n' +
+      '    local = mat2(c, -s, s, c) * local;\n' +
+      '    local.x /= max(aspect, 0.55);\n' +
+      '    float centerY = (uResolution.x < 640.0) ? 0.72 : 0.66;\n' +
+      '    p = vec2(local.x + uPointer.x * 0.02, local.y + centerY - uPointer.y * 0.015 + uScrollY * 0.0012);\n' +
       '  }\n' +
-      '  // Upward directional transfer stream (inspired by bqdwuaq)\n' +
-      '  if (mTrans > 0.01) {\n' +
-      '    float yFlow = fract(aSeed.x + uTime * (0.45 + uProgress * 0.85)) * 1.8 - 0.9;\n' +
-      '    float rad = 0.22 + 0.18 * (1.0 - abs(yFlow));\n' +
-      '    vec3 streamP = vec3(cos(aSeed.y) * rad, yFlow, sin(aSeed.y) * rad);\n' +
-      '    p = mix(p, streamP, mTrans);\n' +
-      '  }\n' +
-      '  if (mErr > 0.01) {\n' +
-      '    p = mix(p, aIdle * 0.88, mErr);\n' +
-      '  }\n' +
-      '  float spin = t * (0.52 - mComp * 0.36 - mErr * 0.42);\n' +
-      '  p.xz = rot(spin + uPointer.x * 0.32) * p.xz;\n' +
-      '  p.yz = rot(0.18 + uPointer.y * 0.22) * p.yz;\n' +
-      '  float z = p.z + 2.35;\n' +
-      '  float fov = 1.55;\n' +
-      '  float aspect = uResolution.x / max(uResolution.y, 1.0);\n' +
-      '  vec2 proj = (p.xy * fov) / z;\n' +
-      '  proj.x /= aspect;\n' +
-      '  gl_Position = vec4(proj, p.z * 0.1, 1.0);\n' +
-      '  float depthNorm = clamp((1.0 - p.z) * 0.55, 0.12, 1.0);\n' +
-      '  gl_PointSize = (1.8 + aSeed.z * 2.0) * clamp(2.4 / z, 0.7, 1.9);\n' +
-      '  vColor = mix(uColorB, uColorA, depthNorm);\n' +
-      '  vAlpha = clamp(depthNorm * 0.92, 0.14, 0.94);\n' +
+      '  gl_Position = vec4(p, 0.0, 1.0);\n' +
+      '  float twinkle = 0.55 + 0.45 * sin(uTime * (0.9 + aSeed.z * 1.6) + aSeed.x);\n' +
+      '  float dpr = clamp(uResolution.x / 1280.0, 0.85, 1.6);\n' +
+      '  gl_PointSize = aSeed.y * (isEmblem > 0.5 ? 2.1 : 1.55) * dpr;\n' +
+      '  vAlpha = (isEmblem > 0.5 ? (0.42 + 0.54 * twinkle) : (0.14 + 0.52 * twinkle));\n' +
       '}\n';
 
     var fsSource = '#version 300 es\n' +
       'precision highp float;\n' +
-      'in vec3 vColor;\n' +
       'in float vAlpha;\n' +
+      'in float vIsEmblem;\n' +
+      'uniform vec3 uColor;\n' +
       'out vec4 fragColor;\n' +
       'void main() {\n' +
       '  vec2 c = gl_PointCoord - vec2(0.5);\n' +
       '  float d = length(c);\n' +
       '  if (d > 0.5) discard;\n' +
-      '  float core = smoothstep(0.5, 0.12, d);\n' +
-      '  fragColor = vec4(vColor, core * vAlpha);\n' +
+      '  float core = smoothstep(0.5, 0.05, d);\n' +
+      '  fragColor = vec4(uColor, core * vAlpha);\n' +
       '}\n';
 
     var vs = this.compileShader(gl, gl.VERTEX_SHADER, vsSource);
@@ -231,8 +213,8 @@
     }
     this.program = prog;
 
-    var geom = this.buildGeometry();
-    var arrays = [geom.idlePos, geom.readyPos, geom.completePos, geom.seeds];
+    var data = this.buildStars();
+    var arrays = [data.positions, data.seeds];
     for (var i = 0; i < arrays.length; i++) {
       var buf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -248,8 +230,8 @@
       uProgress: gl.getUniformLocation(prog, 'uProgress'),
       uPointer: gl.getUniformLocation(prog, 'uPointer'),
       uResolution: gl.getUniformLocation(prog, 'uResolution'),
-      uColorA: gl.getUniformLocation(prog, 'uColorA'),
-      uColorB: gl.getUniformLocation(prog, 'uColorB')
+      uScrollY: gl.getUniformLocation(prog, 'uScrollY'),
+      uColor: gl.getUniformLocation(prog, 'uColor')
     };
 
     gl.enable(gl.BLEND);
@@ -257,7 +239,7 @@
     return true;
   };
 
-  ObsidianPortal.prototype.compileShader = function (gl, type, src) {
+  ObsidianSky.prototype.compileShader = function (gl, type, src) {
     var sh = gl.createShader(type);
     gl.shaderSource(sh, src);
     gl.compileShader(sh);
@@ -268,44 +250,45 @@
     return sh;
   };
 
-  ObsidianPortal.prototype.initCanvas2D = function () {
+  ObsidianSky.prototype.initCanvas2D = function () {
     this.gl = null;
     this.ctx2d = this.canvas.getContext('2d');
-    this.geom2d = this.buildGeometry();
+    this.stars2d = this.buildStars();
   };
 
-  ObsidianPortal.prototype.resize = function () {
-    if (!this.canvas || !this.stageEl) return;
-    var rect = this.stageEl.getBoundingClientRect();
+  ObsidianSky.prototype.resize = function () {
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.canvas.width = Math.max(1, Math.floor(rect.width * dpr));
-    this.canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+    this.canvas.width = Math.max(1, Math.floor(window.innerWidth * dpr));
+    this.canvas.height = Math.max(1, Math.floor(window.innerHeight * dpr));
     if (this.gl) {
       this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     }
   };
 
-  ObsidianPortal.prototype.onPointerMove = function (e) {
-    if (!this.stageEl || this.reducedMotion) return;
-    var rect = this.stageEl.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    this.pointer.tx = ((e.clientX - rect.left) / rect.width - 0.5) * 2.0;
-    this.pointer.ty = ((e.clientY - rect.top) / rect.height - 0.5) * 2.0;
+  ObsidianSky.prototype.onPointerMove = function (e) {
+    if (this.reducedMotion) return;
+    this.pointer.tx = (e.clientX / Math.max(window.innerWidth, 1) - 0.5) * 2.0;
+    this.pointer.ty = (e.clientY / Math.max(window.innerHeight, 1) - 0.5) * 2.0;
   };
 
-  ObsidianPortal.prototype.onVisibility = function () {
+  ObsidianSky.prototype.onVisibility = function () {
     this.paused = document.hidden;
     if (!this.paused && !this.reducedMotion && !this.disposed && !this.rafId) {
       this.rafId = requestAnimationFrame(this._tick);
     }
   };
 
-  ObsidianPortal.prototype.onContextLost = function (e) {
+  ObsidianSky.prototype.onThemeEvent = function (e) {
+    this.isLight = e && e.detail && e.detail.theme === 'light';
+    if (this.reducedMotion) this.renderFrame(0.0);
+  };
+
+  ObsidianSky.prototype.onContextLost = function (e) {
     e.preventDefault();
     this.paused = true;
   };
 
-  ObsidianPortal.prototype.onContextRestored = function () {
+  ObsidianSky.prototype.onContextRestored = function () {
     this.paused = false;
     this.initWebGL2();
     if (!this.reducedMotion && !this.rafId) {
@@ -313,7 +296,7 @@
     }
   };
 
-  ObsidianPortal.prototype.onStateEvent = function (e) {
+  ObsidianSky.prototype.onStateEvent = function (e) {
     var d = (e && e.detail) || {};
     var nextKey = STATES[d.state] ? d.state : 'idle';
     this.stateKey = nextKey;
@@ -321,40 +304,28 @@
     if (typeof d.progress === 'number' && !isNaN(d.progress)) {
       this.progress = Math.max(0, Math.min(1, d.progress));
     }
-    if (typeof d.payload === 'string' && this.payloadEl) {
-      this.payloadEl.textContent = d.payload;
-    }
-    this.applyHUD();
     if (this.reducedMotion) {
       this.currentMode = this.targetMode;
       this.renderFrame(0.0);
     }
   };
 
-  ObsidianPortal.prototype.applyHUD = function () {
-    var cfg = STATES[this.stateKey] || STATES.idle;
-    if (this.stageEl) this.stageEl.setAttribute('data-state', this.stateKey);
-    if (this.stateLabelEl) this.stateLabelEl.textContent = cfg.label;
-    if (this.progressEl) {
-      this.progressEl.textContent = this.stateKey === 'transferring'
-        ? Math.round(this.progress * 100) + '%'
-        : (this.stateKey === 'complete' ? '100%' : '—');
-    }
-  };
-
-  ObsidianPortal.prototype.tick = function (now) {
+  ObsidianSky.prototype.tick = function (now) {
     this.rafId = null;
     if (this.disposed || this.paused) return;
     var elapsed = (now - this.startTime) * 0.001;
-    this.currentMode += (this.targetMode - this.currentMode) * 0.08;
-    this.pointer.x += (this.pointer.tx - this.pointer.x) * 0.06;
-    this.pointer.y += (this.pointer.ty - this.pointer.y) * 0.06;
+    this.currentMode += (this.targetMode - this.currentMode) * 0.07;
+    this.pointer.x += (this.pointer.tx - this.pointer.x) * 0.05;
+    this.pointer.y += (this.pointer.ty - this.pointer.y) * 0.05;
     this.renderFrame(elapsed);
     this.rafId = requestAnimationFrame(this._tick);
   };
 
-  ObsidianPortal.prototype.renderFrame = function (elapsed) {
-    var cfg = STATES[this.stateKey] || STATES.idle;
+  ObsidianSky.prototype.renderFrame = function (elapsed) {
+    var starColor = this.stateKey === 'error'
+      ? [0.957, 0.247, 0.369]
+      : (this.isLight ? [0.12, 0.12, 0.16] : [1.0, 1.0, 1.0]);
+
     if (this.gl && this.program) {
       var gl = this.gl;
       gl.clearColor(0, 0, 0, 0);
@@ -365,59 +336,57 @@
       gl.uniform1f(this.uniforms.uProgress, this.progress);
       gl.uniform2f(this.uniforms.uPointer, this.pointer.x, this.pointer.y);
       gl.uniform2f(this.uniforms.uResolution, this.canvas.width, this.canvas.height);
-      gl.uniform3fv(this.uniforms.uColorA, cfg.color);
-      gl.uniform3fv(this.uniforms.uColorB, cfg.accent);
-      gl.drawArrays(gl.POINTS, 0, this.particleCount);
-    } else if (this.ctx2d && this.geom2d) {
+      gl.uniform1f(this.uniforms.uScrollY, window.scrollY || 0);
+      gl.uniform3fv(this.uniforms.uColor, starColor);
+      gl.drawArrays(gl.POINTS, 0, this.totalStars);
+    } else if (this.ctx2d && this.stars2d) {
       var ctx = this.ctx2d;
       var w = this.canvas.width;
       var h = this.canvas.height;
       ctx.clearRect(0, 0, w, h);
-      var cx = w * 0.5;
-      var cy = h * 0.5;
-      var scale = Math.min(w, h) * 0.44;
-      var pos = this.stateKey === 'complete' ? this.geom2d.completePos
-        : (this.stateKey === 'ready' ? this.geom2d.readyPos : this.geom2d.idlePos);
-      var cosA = Math.cos(elapsed * 0.35);
-      var sinA = Math.sin(elapsed * 0.35);
-      ctx.fillStyle = this.stateKey === 'error' ? 'rgba(244, 63, 94, 0.78)' : 'rgba(255, 255, 255, 0.75)';
-      for (var i = 0; i < this.particleCount; i++) {
-        var x = pos[i * 3];
-        var y = pos[i * 3 + 1];
-        var z = pos[i * 3 + 2];
-        var rx = x * cosA - z * sinA;
-        var rz = x * sinA + z * cosA;
-        var persp = 1.6 / (rz + 2.3);
-        ctx.fillRect(cx + rx * scale * persp, cy + y * scale * persp, 2.0, 2.0);
+      var pos = this.stars2d.positions;
+      ctx.fillStyle = this.isLight ? 'rgba(18, 18, 22, 0.55)' : 'rgba(255, 255, 255, 0.72)';
+      var aspect = w / Math.max(h, 1);
+      for (var i = 0; i < this.totalStars; i++) {
+        var isEmblem = pos[i * 3 + 2] > 0.5;
+        var nx = pos[i * 3];
+        var ny = pos[i * 3 + 1];
+        if (isEmblem) {
+          nx = (nx * 0.7) / Math.max(aspect, 0.6);
+          ny = ny * 0.7 + 0.66;
+        }
+        var sx = (nx * 0.5 + 0.5) * w;
+        var sy = (0.5 - ny * 0.5) * h;
+        ctx.fillRect(sx, sy, isEmblem ? 2.0 : 1.3, isEmblem ? 2.0 : 1.3);
       }
     }
   };
 
-  ObsidianPortal.prototype.dispose = function () {
+  ObsidianSky.prototype.dispose = function () {
     this.disposed = true;
     if (this.rafId) cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this._onResize);
     window.removeEventListener('pointermove', this._onPointerMove);
     document.removeEventListener('visibilitychange', this._onVisibility);
     window.removeEventListener('alienx:state', this._onStateEvent);
+    window.removeEventListener('alienx:theme', this._onThemeEvent);
     if (this.gl) {
       for (var i = 0; i < this.buffers.length; i++) this.gl.deleteBuffer(this.buffers[i]);
       if (this.program) this.gl.deleteProgram(this.program);
     }
   };
 
-  function bootPortal() {
+  function bootSky() {
     var canvas = document.getElementById('singularityCanvas');
-    var stage = document.getElementById('singularityStage');
-    if (!canvas || !stage) return;
-    window.AlienXPortal = new ObsidianPortal(canvas, stage);
+    if (!canvas) return;
+    window.AlienXPortal = new ObsidianSky(canvas);
   }
 
   document.addEventListener('DOMContentLoaded', function () {
     if ('requestIdleCallback' in window) {
-      window.requestIdleCallback(bootPortal, { timeout: 220 });
+      window.requestIdleCallback(bootSky, { timeout: 150 });
     } else {
-      setTimeout(bootPortal, 25);
+      setTimeout(bootSky, 16);
     }
   });
 })();
