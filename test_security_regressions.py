@@ -259,6 +259,134 @@ class SecurityBugRegressionsTest(unittest.TestCase):
             })
             self.assertEqual(r2.status_code, 413)
 
+    # Exhaustive burn-after-download audit: loops over EVERY Flask route taking a share <key>
+    # (plus /bulk-download) for text, file, and folder burn shares, failing if content can be
+    # obtained via GET or obtained twice.
+    def test_all_share_key_routes_enforce_burn_for_text_file_and_folder(self):
+        # Raise rate limits only for this exhaustive multi-route sweep so every route is exercised.
+        with patch.dict(app.config, UPLOAD_RATE_LIMIT=500, LOOKUP_RATE_LIMIT=500, PREVIEW_RATE_LIMIT=500):
+            secret_text = b'BURN_TEXT_CANARY_987654'
+            secret_file = b'BURN_FILE_CANARY_123456'
+            secret_folder_file = b'BURN_FOLDER_CANARY_555555'
+
+            def make_burn_share(kind):
+                if kind == 'text':
+                    r = self.client.post('/upload', data={
+                        'mode': 'text', 'expire': '1h', 'burnAfterDownload': '1',
+                        'text': secret_text.decode(),
+                    })
+                    self.assertEqual(r.status_code, 200)
+                    return r.get_json()['uploads'][0]['key'], secret_text
+                if kind == 'file':
+                    r = self.client.post('/upload', data={
+                        'mode': 'file', 'expire': '1h', 'burnAfterDownload': '1',
+                        'file': (io.BytesIO(secret_file), 'secret.txt'),
+                    })
+                    self.assertEqual(r.status_code, 200)
+                    return r.get_json()['uploads'][0]['key'], secret_file
+                if kind == 'folder':
+                    r = self.client.post('/upload-folder', data={
+                        'expire': '1h', 'burnAfterDownload': '1',
+                        'file': [(io.BytesIO(secret_folder_file), 'inside.txt')],
+                    })
+                    self.assertEqual(r.status_code, 200)
+                    return r.get_json()['uploads'][0]['key'], secret_folder_file
+                raise ValueError(kind)
+
+            def fake_blob_get(url, *args, **kwargs):
+                body = secret_folder_file if 'inside.txt' in url else secret_file
+                resp = MagicMock()
+                resp.status_code = 200
+                resp.headers = {'Content-Type': 'text/plain'}
+                resp.content = body
+                resp.iter_content.return_value = iter([body])
+                resp.close = MagicMock()
+                return resp
+
+            # Discover every Flask route taking <key> plus /bulk-download.
+            key_routes = []
+            for rule in app.url_map.iter_rules():
+                if 'key' in rule.arguments or rule.rule == '/bulk-download':
+                    methods = sorted(rule.methods - {'HEAD', 'OPTIONS'})
+                    key_routes.append((rule.rule, methods, rule.endpoint))
+            self.assertGreaterEqual(len(key_routes), 8)
+
+            def _contains_secret(resp, canary):
+                data = resp.get_data()
+                if canary in data:
+                    return True
+                # Also inspect ZIP payloads returned by /bulk-download or /download-folder-zip
+                if resp.mimetype == 'application/zip' or data.startswith(b'PK\x03\x04'):
+                    import zipfile
+                    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                        for name in zf.namelist():
+                            if canary in zf.read(name):
+                                return True
+                return False
+
+            with patch('flask_app.requests.put', side_effect=lambda *a, **kw: _mock_blob_put_response(
+                'https://teststore.private.blob.vercel-storage.com/shares/' + 'b' * 32 + '/' + (kw.get('params', {}).get('pathname', 'f.txt').split('/')[-1])
+            )), patch('flask_app.requests.get', side_effect=fake_blob_get), \
+                 patch('flask_app.delete_blobs'):
+                for kind in ('text', 'file', 'folder'):
+                    for rule_str, methods, endpoint in key_routes:
+                        for method in methods:
+                            with self.subTest(kind=kind, method=method, rule=rule_str, endpoint=endpoint):
+                                key, canary = make_burn_share(kind)
+                                path = rule_str.replace('<key>', key).replace('<int:index>', '0')
+
+                                if method == 'GET':
+                                    r1 = self.client.get(path)
+                                    self.assertFalse(
+                                        _contains_secret(r1, canary),
+                                        f'GET {rule_str} ({endpoint}) leaked {kind} burn share content!',
+                                    )
+                                    r1.close()
+                                    # GET must also never consume the burn share
+                                    self.assertEqual(
+                                        self.client.get(f'/share/{key}').status_code, 200,
+                                        f'GET {rule_str} ({endpoint}) consumed {kind} burn share!',
+                                    )
+                                elif method == 'POST':
+                                    if rule_str == '/bulk-download':
+                                        r1 = self.client.post(path, json={'keys': [key]})
+                                        r2 = self.client.post(path, json={'keys': [key]})
+                                    else:
+                                        r1 = self.client.post(path)
+                                        r2 = self.client.post(path)
+                                    got1 = _contains_secret(r1, canary)
+                                    got2 = _contains_secret(r2, canary)
+                                    r1.close()
+                                    r2.close()
+                                    self.assertFalse(
+                                        got1 and got2,
+                                        f'POST {rule_str} ({endpoint}) served {kind} burn share content TWICE!',
+                                    )
+                                    if got1:
+                                        # If first POST served content, share must now be gone
+                                        self.assertEqual(
+                                            self.client.get(f'/share/{key}').status_code, 404,
+                                            f'POST {rule_str} ({endpoint}) served {kind} burn content without burning!',
+                                        )
+
+                # Explicit check: encrypted folder burn share is refused by /download-folder-cipher/<key>
+                import base64
+                enc_manifest = base64.b64encode(b'X' * 48).decode()
+                enc_salt = base64.b64encode(b'S' * 16).decode()
+                enc_iv = base64.b64encode(b'I' * 12).decode()
+                enc_folder = self.client.post('/upload-folder', data={
+                    'expire': '1h', 'burnAfterDownload': '1',
+                    'isEncrypted': '1', 'salt': enc_salt, 'iv': enc_iv, 'manifest': enc_manifest,
+                    'file': [(io.BytesIO(b'CIPHER_CANARY_999'), 'enc.bin')],
+                })
+                self.assertEqual(enc_folder.status_code, 200)
+                enc_key = enc_folder.get_json()['uploads'][0]['key']
+                r_cipher = self.client.get(f'/download-folder-cipher/{enc_key}')
+                self.assertEqual(r_cipher.status_code, 409)
+                self.assertIn('X-Burn-Confirm', r_cipher.headers)
+                self.assertNotIn(b'CIPHER_CANARY_999', r_cipher.get_data())
+                self.assertEqual(self.client.get(f'/share/{enc_key}').status_code, 200)
+
 
 if __name__ == '__main__':
     unittest.main()
