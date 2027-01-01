@@ -79,62 +79,10 @@
 
     if (resultEl) {
       new MutationObserver(function () {
-        if (!resultEl.hidden && resultEl.children.length > 0) {
+        if (!resultEl.hidden && resultEl.querySelector('.upload-item:not(.error-item)')) {
           emit('complete', { progress: 1, payload: 'Share ready' });
-          // Inject instant phone-scannable QR code on every completed share card
-          resultEl.querySelectorAll('a[href*="/share/"]').forEach(function (link) {
-            var card = link.closest('div') || resultEl;
-            if (card.querySelector('.result-instant-qr')) return;
-            var match = (link.getAttribute('href') || '').match(/\/share\/([A-Za-z0-9]{3,20})/);
-            if (!match) return;
-            var key = match[1];
-            var qrWrap = document.createElement('div');
-            qrWrap.className = 'result-instant-qr';
-            var img = document.createElement('img');
-            img.src = '/qr/' + encodeURIComponent(key);
-            img.alt = 'QR code for share ' + key;
-            var caption = document.createElement('div');
-            var strong = document.createElement('strong');
-            strong.style.cssText = 'display:block;font-size:13px;margin-bottom:4px;';
-            strong.textContent = 'Scan on phone for instant receive';
-            var small = document.createElement('small');
-            small.className = 'notice';
-            small.style.margin = '0 0 8px';
-            small.style.display = 'block';
-            small.textContent = 'Code: ' + key;
-            var fullUrl = new URL('/share/' + encodeURIComponent(key), window.location.origin).href;
-            var actions = document.createElement('div');
-            actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;';
-            var copyLinkBtn = document.createElement('button');
-            copyLinkBtn.type = 'button';
-            copyLinkBtn.className = 'btn-secondary';
-            copyLinkBtn.style.cssText = 'min-height:32px;font-size:12px;margin:0;';
-            copyLinkBtn.textContent = 'Copy link';
-            copyLinkBtn.addEventListener('click', function () {
-              if (!navigator.clipboard) return;
-              navigator.clipboard.writeText(fullUrl).then(function () {
-                copyLinkBtn.textContent = 'Copied';
-                setTimeout(function () { copyLinkBtn.textContent = 'Copy link'; }, 1500);
-              });
-            });
-            var waLink = document.createElement('a');
-            waLink.href = 'https://wa.me/?text=' + encodeURIComponent('Receive on AlienXFile (Code: ' + key + '): ' + fullUrl);
-            waLink.target = '_blank';
-            waLink.rel = 'noopener noreferrer';
-            waLink.className = 'btn-secondary';
-            waLink.style.cssText = 'min-height:32px;font-size:12px;margin:0;';
-            waLink.textContent = 'Share on WhatsApp';
-            actions.appendChild(copyLinkBtn);
-            actions.appendChild(waLink);
-            caption.appendChild(strong);
-            caption.appendChild(small);
-            caption.appendChild(actions);
-            qrWrap.appendChild(img);
-            qrWrap.appendChild(caption);
-            card.appendChild(qrWrap);
-          });
         }
-      }).observe(resultEl, { childList: true, attributes: true, attributeFilter: ['hidden'] });
+      }).observe(resultEl, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
     }
 
     // Working copy buttons for Developer & MCP examples

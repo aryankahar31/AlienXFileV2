@@ -463,6 +463,34 @@ class SecurityBugRegressionsTest(unittest.TestCase):
         self.assertIn('burnInput.disabled = blockBurn', js)
         self.assertIn('Burn after download is unavailable for password-protected files and folders.', js)
 
+    def test_spaced_and_lowercase_share_code_receiving_and_success_card_markup(self):
+        up = self.client.post('/upload', data={'mode': 'text', 'text': 'SPACED_CODE_OK', 'expire': '1h'})
+        self.assertEqual(up.status_code, 200)
+        code = up.get_json()['uploads'][0]['key']
+        spaced_lower = f' {code[:4].lower()} {code[4:].lower()} '
+
+        # POST /download strips spaces and redirects to /share/<stripped>
+        r_post = self.client.post('/download', data={'key': spaced_lower})
+        self.assertEqual(r_post.status_code, 303)
+        r_follow = self.client.get(r_post.headers['Location'])
+        self.assertEqual(r_follow.status_code, 200)
+        self.assertIn(b'SPACED_CODE_OK', r_follow.data)
+
+        # Direct GET /share/<spaced lower> also resolves cleanly
+        r_direct = self.client.get(f'/share/{code[:4].lower()}%20{code[4:].lower()}')
+        self.assertEqual(r_direct.status_code, 200)
+        self.assertIn(b'SPACED_CODE_OK', r_direct.data)
+
+        # Home page places #result before #uploadForm and allows spaces in code input
+        home_html = self.client.get('/').get_data(as_text=True)
+        self.assertLess(home_html.index('id="result"'), home_html.index('id="uploadForm"'))
+        self.assertIn('pattern="[A-Za-z0-9\\s]{3,26}"', home_html)
+
+        # upload.js renders grouped code, Copy Code, Copy Link, Share on WhatsApp, open QR, and Send another
+        js = self.client.get('/static/upload.js').get_data(as_text=True)
+        for token in ('formatDisplayCode', 'share-code-box', 'Copy Code', 'Copy Link', 'Share on WhatsApp', 'sendAnotherBtn'):
+            self.assertIn(token, js)
+
 
 if __name__ == '__main__':
     unittest.main()

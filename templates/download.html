@@ -23,8 +23,8 @@
             {% endif %}
             <form method="POST" action="{{ url_for('download_page') }}">
                 <label for="key">Code</label>
-                <input id="key" name="key" type="text" inputmode="text" pattern="[A-Za-z0-9]{3,20}"
-                       maxlength="20" required autocomplete="off"
+                <input id="key" name="key" type="text" inputmode="text" pattern="[A-Za-z0-9\s]{3,26}"
+                       maxlength="26" required autocomplete="off"
                        data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other"
                        spellcheck="false" autocapitalize="off" autocorrect="off"
                        value="{{ key|default('', true) }}"

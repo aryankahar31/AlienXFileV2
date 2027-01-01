@@ -48,6 +48,8 @@
             <div class="composer-surface elory-composer">
                 <noscript><p class="notice is-warn">JavaScript is required for uploads. Enable it and reload.</p></noscript>
 
+                <section id="result" aria-label="Upload results" hidden></section>
+
                 <form id="uploadForm" action="/upload" method="post" enctype="multipart/form-data"
                       data-max-bytes="{{ upload_max_bytes }}" data-limit-label="1 GB"
                       data-litterbox-max-bytes="{{ litterbox_max_bytes }}"
@@ -157,8 +159,6 @@
                     <progress id="uploadProgress" max="100" value="0" aria-label="Upload progress" hidden></progress>
                 </div>
 
-                <section id="result" aria-label="Upload results" hidden></section>
-
                 <div class="history-section" id="uploadHistory">
                     <h3 class="history-title">Recent Local Transfers</h3>
                     <div class="history-list" id="historyList"></div>
@@ -168,7 +168,7 @@
 
             <form action="/download" method="post" class="home-receive-bar" aria-label="Receive by code">
                 <label for="homeCodeInput" class="visually-hidden">Code</label>
-                <input type="text" id="homeCodeInput" name="key" class="field-input" pattern="[A-Za-z0-9]{3,20}" maxlength="20" required placeholder="Have a code? Enter code to receive..." autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off">
+                <input type="text" id="homeCodeInput" name="key" class="field-input" pattern="[A-Za-z0-9\s]{3,26}" maxlength="26" required placeholder="Have a code? Enter code to receive..." autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off">
                 <button type="submit" class="btn-secondary" style="width:auto;min-height:42px;white-space:nowrap;">Receive</button>
             </form>
 

@@ -690,9 +690,10 @@ def support_page():
 @app.route('/download', methods=['GET', 'POST'])
 def download_page():
     if request.method == 'POST':
-        key = request.form.get('key', '').strip()
+        raw_key = request.form.get('key', '').strip()
+        key = re.sub(r'\s+', '', raw_key)
         if not re.fullmatch(r'[A-Za-z0-9]{3,20}', key):
-            return render_template('download.html', key=key, error='Please enter a valid code.'), 400
+            return render_template('download.html', key=raw_key, error='Please enter a valid code.'), 400
         return redirect(url_for('download_details', key=key), code=303)
     return render_template('download.html')
 
@@ -1115,7 +1116,10 @@ class ShareAccessError(Exception):
 
 def find_share_by_key(db, key):
     """Look up a share by exact key first (preserving legacy & mixed-case custom codes),
-    falling back to uppercase so generated uppercase codes also work when typed in lowercase."""
+    falling back to uppercase so generated uppercase codes also work when typed in lowercase
+    or with grouping spaces (e.g. 'hqmb vlfz')."""
+    if isinstance(key, str):
+        key = re.sub(r'\s+', '', key)
     row = query(db, 'SELECT * FROM shares WHERE key = ?', (key,)).fetchone()
     if row is None and key != key.upper():
         row = query(db, 'SELECT * FROM shares WHERE key = ?', (key.upper(),)).fetchone()
@@ -1135,6 +1139,8 @@ def resolve_share_access(db, key, *, mode='content', expected_type=None,
 
     Returns (row, is_burned, cleanup_fn).
     """
+    if isinstance(key, str):
+        key = re.sub(r'\s+', '', key)
     if not isinstance(key, str) or not re.fullmatch(r'[A-Za-z0-9]{3,20}', key):
         raise ShareAccessError('Invalid or expired code. Enter a valid code below.', 404)
     row = find_share_by_key(db, key)
