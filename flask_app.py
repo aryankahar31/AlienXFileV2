@@ -705,12 +705,18 @@ def upload():
     if custom_key and not re.fullmatch(r'[A-Za-z0-9]{3,20}', custom_key):
         return error_response('Custom code must be 3-20 letters or numbers.', 400)
     is_encrypted = request.form.get('isEncrypted') == '1'
+    burn_after_download = request.form.get('burnAfterDownload') == '1'
     salt = request.form.get('salt') or None
     iv_val = request.form.get('iv') or None
     if is_encrypted and (not salt or not iv_val):
         return error_response('Encryption parameters missing.', 400)
     if mode not in {'file', 'text'} or expiry not in expire_seconds:
         return error_response('Choose a valid share mode and expiration.', 400)
+    if mode == 'file' and is_encrypted and burn_after_download:
+        return error_response(
+            'Burn after download cannot be combined with password protection for files or folders.',
+            400,
+        )
     if mode == 'text':
         text = request.form.get('text', '').replace('\r\n', '\n').strip()
         if '\x00' in text:
@@ -855,6 +861,12 @@ def upload_folder():
     # the ciphertext plus a GCM-authenticated manifest of names/sizes/IVs. The
     # server can verify structure but never the password, so params are strict.
     is_encrypted = request.form.get('isEncrypted') == '1'
+    burn_after_download = request.form.get('burnAfterDownload') == '1'
+    if is_encrypted and burn_after_download:
+        return error_response(
+            'Burn after download cannot be combined with password protection for files or folders.',
+            400,
+        )
     salt = request.form.get('salt') or None
     iv_val = request.form.get('iv') or None
     manifest = request.form.get('manifest') or None
@@ -1028,8 +1040,14 @@ def upload_litterbox():
     expire = data.get('expire', '1h')
     custom_key = (data.get('customKey') or '').strip() or None
     is_encrypted = data.get('isEncrypted') is True or data.get('isEncrypted') == '1'
+    burn_after_download = data.get('burnAfterDownload') in (True, '1', 1)
     salt = data.get('salt') or None
     iv_val = data.get('iv') or None
+    if is_encrypted and burn_after_download:
+        return error_response(
+            'Burn after download cannot be combined with password protection for files or folders.',
+            400,
+        )
     if custom_key and not re.fullmatch(r'[A-Za-z0-9]{3,20}', custom_key):
         return error_response('Custom code must be 3-20 letters or numbers.', 400)
     if expire not in expire_seconds:
@@ -1043,7 +1061,8 @@ def upload_litterbox():
     try:
         shared = save_share('file', name, int(size), time.time() + expire_seconds[expire],
                             url=url, provider='litterbox', custom_key=custom_key,
-                            salt=salt, iv=iv_val, is_encrypted=is_encrypted)
+                            salt=salt, iv=iv_val, is_encrypted=is_encrypted,
+                            burn_after_download=burn_after_download)
         if shared is None:
             return error_response('That custom code is already taken.', 409)
     except ValueError as exc:

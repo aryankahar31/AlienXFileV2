@@ -370,22 +370,98 @@ class SecurityBugRegressionsTest(unittest.TestCase):
                                         )
 
                 # Explicit check: encrypted folder burn share is refused by /download-folder-cipher/<key>
-                import base64
+                # (simulated via direct DB insert since upload paths now reject encrypted folder + burn).
+                import base64, json, time
                 enc_manifest = base64.b64encode(b'X' * 48).decode()
                 enc_salt = base64.b64encode(b'S' * 16).decode()
                 enc_iv = base64.b64encode(b'I' * 12).decode()
-                enc_folder = self.client.post('/upload-folder', data={
-                    'expire': '1h', 'burnAfterDownload': '1',
-                    'isEncrypted': '1', 'salt': enc_salt, 'iv': enc_iv, 'manifest': enc_manifest,
-                    'file': [(io.BytesIO(b'CIPHER_CANARY_999'), 'enc.bin')],
-                })
-                self.assertEqual(enc_folder.status_code, 200)
-                enc_key = enc_folder.get_json()['uploads'][0]['key']
-                r_cipher = self.client.get(f'/download-folder-cipher/{enc_key}')
+                with app.test_request_context():
+                    db = flask_app.get_db()
+                    content_json = json.dumps({
+                        'enc': 1, 'v': 1,
+                        'manifest': {'iv': enc_iv, 'data': enc_manifest},
+                        'files': [{'name': 'enc.bin', 'url': BLOB_URL, 'size': 17, 'provider': 'vercel'}],
+                    })
+                    flask_app.save_share(
+                        'folder', '1 file', 17, time.time() + 3600,
+                        content=content_json, provider='vercel', custom_key='ENCBURN1',
+                        salt=enc_salt, iv=enc_iv, is_encrypted=True, burn_after_download=True,
+                    )
+                r_cipher = self.client.get('/download-folder-cipher/ENCBURN1')
                 self.assertEqual(r_cipher.status_code, 409)
                 self.assertIn('X-Burn-Confirm', r_cipher.headers)
                 self.assertNotIn(b'CIPHER_CANARY_999', r_cipher.get_data())
-                self.assertEqual(self.client.get(f'/share/{enc_key}').status_code, 200)
+                self.assertEqual(self.client.get('/share/ENCBURN1').status_code, 200)
+
+    def test_burn_plus_password_rejected_for_files_and_folders_before_storage_but_allowed_for_text(self):
+        import base64
+        salt = base64.b64encode(b'S' * 16).decode()
+        iv = base64.b64encode(b'I' * 12).decode()
+        manifest = base64.b64encode(b'M' * 48).decode()
+
+        # 1) /upload file + encrypted + burn -> rejected 400 BEFORE any blob upload
+        with patch('flask_app.requests.put', side_effect=AssertionError('Must not store encrypted burn file')):
+            r_file = self.client.post('/upload', data={
+                'mode': 'file', 'expire': '1h', 'burnAfterDownload': '1',
+                'isEncrypted': '1', 'salt': salt, 'iv': iv,
+                'file': (io.BytesIO(b'CIPHERTEXT'), 'secret.pdf'),
+            })
+            self.assertEqual(r_file.status_code, 400)
+            self.assertIn('Burn after download cannot be combined', r_file.get_json()['error'])
+
+        # 2) /upload-folder + encrypted + burn -> rejected 400 BEFORE any blob upload
+        with patch('flask_app.requests.put', side_effect=AssertionError('Must not store encrypted burn folder')):
+            r_folder = self.client.post('/upload-folder', data={
+                'expire': '1h', 'burnAfterDownload': '1',
+                'isEncrypted': '1', 'salt': salt, 'iv': iv, 'manifest': manifest,
+                'file': [(io.BytesIO(b'CIPHERTEXT'), 'secret.pdf')],
+            })
+            self.assertEqual(r_folder.status_code, 400)
+            self.assertIn('Burn after download cannot be combined', r_folder.get_json()['error'])
+
+        # 3) /upload-litterbox + encrypted + burn -> rejected 400 BEFORE saving share
+        r_lb = self.client.post('/upload-litterbox', json={
+            'url': 'https://litter.catbox.moe/abc123.bin',
+            'name': 'secret.pdf', 'size': 123, 'expire': '1h',
+            'isEncrypted': True, 'salt': salt, 'iv': iv, 'burnAfterDownload': True,
+        })
+        self.assertEqual(r_lb.status_code, 400)
+        self.assertIn('Burn after download cannot be combined', r_lb.get_json()['error'])
+
+        # 4) Unencrypted file + burn still works
+        with patch('flask_app.requests.put', return_value=_mock_blob_put_response(BLOB_URL)):
+            r_plain_file = self.client.post('/upload', data={
+                'mode': 'file', 'expire': '1h', 'burnAfterDownload': '1',
+                'file': (io.BytesIO(b'PLAIN_FILE'), 'plain.txt'),
+            })
+            self.assertEqual(r_plain_file.status_code, 200)
+
+        # 5) Encrypted text + burn still works and delivers password prompt + ciphertext on POST /burn
+        r_enc_text = self.client.post('/upload', data={
+            'mode': 'text', 'expire': '1h', 'burnAfterDownload': '1',
+            'isEncrypted': '1', 'salt': salt, 'iv': iv, 'text': 'Q0lQSEVSVEVYVA==',
+        })
+        self.assertEqual(r_enc_text.status_code, 200)
+        tkey = r_enc_text.get_json()['uploads'][0]['key']
+        # GET /share/<key> shows burn_pending without leaking ciphertext
+        get_share = self.client.get(f'/share/{tkey}')
+        self.assertEqual(get_share.status_code, 200)
+        self.assertNotIn(b'Q0lQSEVSVEVYVA==', get_share.data)
+        # POST /burn/<key> consumes once and renders password prompt + encrypted payload for client decryption
+        burned = self.client.post(f'/burn/{tkey}')
+        self.assertEqual(burned.status_code, 200)
+        html = burned.get_data(as_text=True)
+        self.assertIn('id="passwordPrompt"', html)
+        self.assertIn(f'data-salt="{salt}"', html)
+        self.assertIn(f'data-iv="{iv}"', html)
+        self.assertIn('data-encrypted="Q0lQSEVSVEVYVA=="', html)
+        # Subsequent access is gone
+        self.assertEqual(self.client.get(f'/share/{tkey}').status_code, 404)
+
+        # 6) UI disables burn checkbox when password is set in file/folder mode
+        js = self.client.get('/static/upload.js').get_data(as_text=True)
+        self.assertIn('burnInput.disabled = blockBurn', js)
+        self.assertIn('Burn after download is unavailable for password-protected files and folders.', js)
 
 
 if __name__ == '__main__':
