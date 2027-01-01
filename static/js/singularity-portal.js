@@ -27,15 +27,23 @@
     this.rafId = null;
     this.startTime = performance.now();
 
-    // Pointer state with velocity tracking for silky fluid wake
-    this.pointer = { x: -9999, y: -9999, vx: 0, vy: 0, active: false };
+    // Pointer / touch state with velocity tracking for silky fluid wake
+    this.pointer = { x: -9999, y: -9999, vx: 0, vy: 0, active: false, isTouch: false };
+    this.touchOnEmblem = false;
+    this.touchStart = { x: 0, y: 0, moved: false };
+    this.lastWidth = this.width;
 
     this.bgStars = [];
     this.emblemParticles = [];
 
     this._onResize = this.handleResize.bind(this);
+    this._onPointerDown = this.handlePointerDown.bind(this);
     this._onPointerMove = this.handlePointerMove.bind(this);
+    this._onPointerUp = this.handlePointerUp.bind(this);
     this._onPointerLeave = this.handlePointerLeave.bind(this);
+    this._onTouchStart = this.handleTouchStart.bind(this);
+    this._onTouchMove = this.handleTouchMove.bind(this);
+    this._onTouchEnd = this.handleTouchEnd.bind(this);
     this._onClick = this.handleClick.bind(this);
     this._onVisibility = this.handleVisibility.bind(this);
     this._onStateEvent = this.handleStateEvent.bind(this);
@@ -51,8 +59,15 @@
     this.buildEmblemParticles(true); // true = start scattered for cinematic intro assembly!
 
     window.addEventListener('resize', this._onResize, { passive: true });
+    window.addEventListener('pointerdown', this._onPointerDown, { passive: true });
     window.addEventListener('pointermove', this._onPointerMove, { passive: true });
+    window.addEventListener('pointerup', this._onPointerUp, { passive: true });
+    window.addEventListener('pointercancel', this._onPointerUp, { passive: true });
     window.addEventListener('pointerleave', this._onPointerLeave, { passive: true });
+    window.addEventListener('touchstart', this._onTouchStart, { passive: true });
+    window.addEventListener('touchmove', this._onTouchMove, { passive: false });
+    window.addEventListener('touchend', this._onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', this._onTouchEnd, { passive: true });
     window.addEventListener('click', this._onClick, { passive: true });
     document.addEventListener('visibilitychange', this._onVisibility);
     window.addEventListener('alienx:state', this._onStateEvent);
@@ -65,6 +80,21 @@
     }
   };
 
+  ObsidianSkyPhysics.prototype.getEmblemCenter = function () {
+    var isMobile = this.width < 640;
+    return {
+      cx: this.width * 0.5,
+      cy: isMobile ? 132 : Math.min(182, this.height * 0.205)
+    };
+  };
+
+  ObsidianSkyPhysics.prototype.isNearEmblem = function (clientX, clientY) {
+    var c = this.getEmblemCenter();
+    var viewY = c.cy - (window.scrollY || 0);
+    var hitRadius = this.width < 640 ? 105 : 130;
+    return Math.hypot(clientX - c.cx, clientY - viewY) < hitRadius;
+  };
+
   ObsidianSkyPhysics.prototype.resizeCanvas = function () {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.width = window.innerWidth;
@@ -75,9 +105,14 @@
   };
 
   ObsidianSkyPhysics.prototype.handleResize = function () {
+    var widthChanged = Math.abs(window.innerWidth - this.lastWidth) > 4;
     this.resizeCanvas();
-    this.buildBackgroundStars();
-    this.buildEmblemParticles(false);
+    // Ignore mobile URL-bar height-only resize jank so particles never snap/reset on scroll.
+    if (widthChanged) {
+      this.lastWidth = this.width;
+      this.buildBackgroundStars();
+      this.buildEmblemParticles(false);
+    }
     if (this.reducedMotion) this.render(0);
   };
 
@@ -200,29 +235,91 @@
     }
   };
 
-  ObsidianSkyPhysics.prototype.handlePointerMove = function (e) {
-    var nx = e.clientX;
-    var ny = e.clientY;
+  ObsidianSkyPhysics.prototype._updatePointer = function (nx, ny, isTouch) {
     if (this.pointer.active) {
-      this.pointer.vx = (nx - this.pointer.x) * 0.35;
-      this.pointer.vy = (ny - this.pointer.y) * 0.35;
+      var rawVx = (nx - this.pointer.x) * 0.35;
+      var rawVy = (ny - this.pointer.y) * 0.35;
+      this.pointer.vx = Math.max(-18, Math.min(18, rawVx));
+      this.pointer.vy = Math.max(-18, Math.min(18, rawVy));
+    } else {
+      this.pointer.vx = 0;
+      this.pointer.vy = 0;
     }
     this.pointer.x = nx;
     this.pointer.y = ny;
+    this.pointer.isTouch = Boolean(isTouch);
     this.pointer.active = true;
   };
 
-  ObsidianSkyPhysics.prototype.handlePointerLeave = function () {
+  ObsidianSkyPhysics.prototype._clearPointer = function () {
     this.pointer.active = false;
+    this.pointer.isTouch = false;
+    this.pointer.vx = 0;
+    this.pointer.vy = 0;
     this.pointer.x = -9999;
     this.pointer.y = -9999;
   };
 
+  ObsidianSkyPhysics.prototype.handlePointerDown = function (e) {
+    if (e.pointerType === 'touch') return; // handled cleanly by touch* listeners
+    this._updatePointer(e.clientX, e.clientY, false);
+  };
+
+  ObsidianSkyPhysics.prototype.handlePointerMove = function (e) {
+    if (e.pointerType === 'touch') return; // handled cleanly by touch* listeners
+    this._updatePointer(e.clientX, e.clientY, false);
+  };
+
+  ObsidianSkyPhysics.prototype.handlePointerUp = function (e) {
+    if (e.pointerType === 'touch') {
+      this._clearPointer();
+    }
+  };
+
+  ObsidianSkyPhysics.prototype.handlePointerLeave = function () {
+    this._clearPointer();
+  };
+
+  ObsidianSkyPhysics.prototype.handleTouchStart = function (e) {
+    if (!e.touches || !e.touches.length) return;
+    var t = e.touches[0];
+    var target = e.target;
+    var interactive = target && target.closest && target.closest('a, button, input, textarea, select, label, summary, form');
+    if (interactive) {
+      this.touchOnEmblem = false;
+      return;
+    }
+    var near = this.isNearEmblem(t.clientX, t.clientY);
+    this.touchOnEmblem = near;
+    this.touchStart = { x: t.clientX, y: t.clientY, moved: false };
+    if (near) {
+      this._updatePointer(t.clientX, t.clientY, true);
+    }
+  };
+
+  ObsidianSkyPhysics.prototype.handleTouchMove = function (e) {
+    if (!this.touchOnEmblem || !e.touches || !e.touches.length) return;
+    var t = e.touches[0];
+    if (Math.hypot(t.clientX - this.touchStart.x, t.clientY - this.touchStart.y) > 8) {
+      this.touchStart.moved = true;
+    }
+    // Prevent page scroll ONLY while actively dragging inside the top emblem area.
+    if (e.cancelable) e.preventDefault();
+    this._updatePointer(t.clientX, t.clientY, true);
+  };
+
+  ObsidianSkyPhysics.prototype.handleTouchEnd = function () {
+    if (this.touchOnEmblem && !this.touchStart.moved) {
+      this.triggerScatterBurst(11);
+    }
+    this.touchOnEmblem = false;
+    this._clearPointer();
+  };
+
   ObsidianSkyPhysics.prototype.handleClick = function (e) {
-    // Clicking near the constellation emblem gives a tactile scatter-and-reform burst
-    var cx = this.width * 0.5;
-    var cy = (this.width < 640 ? 132 : Math.min(182, this.height * 0.205)) - (window.scrollY || 0);
-    if (Math.hypot(e.clientX - cx, e.clientY - cy) < 120) {
+    // Mouse click near the constellation emblem gives a tactile scatter-and-reform burst
+    if (this.pointer.isTouch) return;
+    if (this.isNearEmblem(e.clientX, e.clientY)) {
       this.triggerScatterBurst(12);
     }
   };
@@ -295,7 +392,7 @@
     this.pointer.vx *= 0.82;
     this.pointer.vy *= 0.82;
 
-    var repelRadius = w < 640 ? 78 : 112;
+    var repelRadius = this.pointer.isTouch ? 92 : (w < 640 ? 84 : 112);
     var repelRadiusSq = repelRadius * repelRadius;
     var parts = this.emblemParticles;
 
@@ -344,8 +441,15 @@
     this.disposed = true;
     if (this.rafId) cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this._onResize);
+    window.removeEventListener('pointerdown', this._onPointerDown);
     window.removeEventListener('pointermove', this._onPointerMove);
+    window.removeEventListener('pointerup', this._onPointerUp);
+    window.removeEventListener('pointercancel', this._onPointerUp);
     window.removeEventListener('pointerleave', this._onPointerLeave);
+    window.removeEventListener('touchstart', this._onTouchStart);
+    window.removeEventListener('touchmove', this._onTouchMove);
+    window.removeEventListener('touchend', this._onTouchEnd);
+    window.removeEventListener('touchcancel', this._onTouchEnd);
     window.removeEventListener('click', this._onClick);
     document.removeEventListener('visibilitychange', this._onVisibility);
     window.removeEventListener('alienx:state', this._onStateEvent);
