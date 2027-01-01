@@ -24,6 +24,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
     <script src="{{ url_for('static', filename='upload.js') }}?v=9" defer></script>
+    <script src="{{ url_for('static', filename='js/motion.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/portal-bridge.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/singularity-portal.js') }}" defer></script>
 </head>
@@ -195,7 +196,7 @@
                     <div class="portal-hud-top">
                         <span class="portal-badge">
                             <span class="portal-state-dot" aria-hidden="true"></span>
-                            <span data-portal-state-label>STATE 01 · IDLE</span>
+                            <span data-portal-state-label>IDLE · HELIX</span>
                         </span>
                         <span class="portal-renderer-tag" data-portal-renderer>SINGULARITY</span>
                     </div>
@@ -225,7 +226,7 @@
             </aside>
         </section>
 
-        <section class="section-block" aria-labelledby="workflowHeading">
+        <section class="section-block reveal-on-scroll" aria-labelledby="workflowHeading">
             <div class="section-header">
                 <div class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span><span>Architecture</span></div>
                 <h2 id="workflowHeading" class="section-title">Built for fast handoffs without persistent footprints.</h2>
@@ -256,7 +257,7 @@
             </div>
         </section>
 
-        <section id="developers" class="section-block" aria-labelledby="developersHeading">
+        <section id="developers" class="section-block reveal-on-scroll" aria-labelledby="developersHeading">
             <div class="section-header">
                 <div class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span><span>Developers &amp; AI Agents</span></div>
                 <h2 id="developersHeading" class="section-title">Stateless MCP JSON-RPC 2.0 integration.</h2>

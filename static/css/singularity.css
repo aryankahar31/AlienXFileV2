@@ -17,10 +17,6 @@ body {
   margin: 0;
   min-height: 100vh;
   background-color: var(--bg-canvas);
-  background-image:
-    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
-  background-size: 48px 48px;
   color: var(--text-primary);
   font-family: var(--font-sans);
   line-height: 1.55;
@@ -266,7 +262,6 @@ a:hover {
   height: 6px;
   border-radius: 50%;
   background: var(--accent-primary);
-  box-shadow: 0 0 10px var(--accent-primary);
 }
 
 .hero-title {
@@ -308,8 +303,9 @@ a:hover {
   min-width: 0;
 }
 
-/* Mode Switcher */
+/* Mode Switcher with Spring Sliding Indicator */
 .mode-switch {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 4px;
@@ -318,6 +314,19 @@ a:hover {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-canvas);
+}
+
+.mode-indicator {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  border-radius: calc(var(--radius-md) - 3px);
+  background: var(--bg-surface-2);
+  box-shadow: inset 0 0 0 1px var(--border-strong), var(--specular-top);
+  transition: transform var(--dur-component) var(--ease-spring), width var(--dur-component) var(--ease-spring);
+  pointer-events: none;
+  z-index: 0;
 }
 
 .mode-switch input[type="radio"] {
@@ -329,6 +338,8 @@ a:hover {
 }
 
 .mode-switch label {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -340,7 +351,7 @@ a:hover {
   font-weight: 600;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: background var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out);
+  transition: color var(--dur-micro) var(--ease-out);
   user-select: none;
 }
 
@@ -349,9 +360,7 @@ a:hover {
 }
 
 .mode-switch input[type="radio"]:checked + label {
-  background: var(--bg-surface-2);
   color: var(--text-primary);
-  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 
 .mode-switch input[type="radio"]:focus-visible + label {
@@ -629,14 +638,52 @@ a:hover {
 
 .advanced-section summary::after {
   content: '+';
+  display: inline-block;
   font-family: var(--font-mono);
-  font-size: 15px;
+  font-size: 16px;
   color: var(--text-muted);
+  transition: transform var(--dur-component) var(--ease-spring), color var(--dur-micro) var(--ease-out);
 }
 
 .advanced-section[open] summary::after {
-  content: '−';
-  color: var(--accent-primary);
+  transform: rotate(45deg);
+  color: var(--text-primary);
+}
+
+.password-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-input-wrap input {
+  padding-right: 68px !important;
+  margin-bottom: 0 !important;
+}
+
+.password-visibility-btn {
+  position: absolute;
+  right: 6px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-2);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color var(--dur-micro), border-color var(--dur-micro), transform var(--dur-immediate);
+}
+
+.password-visibility-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.password-visibility-btn:active {
+  transform: scale(0.95);
 }
 
 .advanced-section[open] summary {
@@ -726,9 +773,18 @@ button[type="submit"],
 
 button[type="submit"]:hover:not(:disabled),
 .btn-primary:hover {
-  filter: brightness(1.06);
+  filter: brightness(0.92);
   transform: translateY(-1px);
   text-decoration: none;
+}
+
+button[type="submit"]:active:not(:disabled),
+.btn-primary:active,
+.button:active,
+.preset-btn:active,
+.theme-toggle-btn:active {
+  transform: scale(0.98);
+  transition-duration: var(--dur-immediate);
 }
 
 button[type="submit"]:disabled {
@@ -940,13 +996,13 @@ button[type="submit"]:disabled {
   height: 460px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-subtle);
-  background: radial-gradient(circle at 50% 48%, rgba(0, 255, 136, 0.08) 0%, rgba(56, 189, 248, 0.03) 36%, var(--bg-surface) 74%);
+  background: radial-gradient(circle at 50% 46%, rgba(255, 255, 255, 0.045) 0%, #050506 54%, #000000 100%);
   overflow: hidden;
   box-shadow: var(--shadow-surface);
 }
 
 html[data-theme="light"] .portal-stage {
-  background: radial-gradient(circle at 50% 48%, rgba(5, 150, 105, 0.1) 0%, rgba(2, 132, 199, 0.05) 38%, #070B11 76%);
+  background: radial-gradient(circle at 50% 46%, rgba(255, 255, 255, 0.06) 0%, #08080A 56%, #000000 100%);
 }
 
 #singularityCanvas {
@@ -990,19 +1046,27 @@ html[data-theme="light"] .portal-stage {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #00FF88;
-  box-shadow: 0 0 10px #00FF88;
+  background: #FFFFFF;
 }
 
 .portal-stage[data-state="error"] .portal-state-dot {
   background: #F43F5E;
-  box-shadow: 0 0 10px #F43F5E;
 }
 
 .portal-stage[data-state="processing"] .portal-state-dot,
 .portal-stage[data-state="transferring"] .portal-state-dot {
-  background: #38BDF8;
-  box-shadow: 0 0 10px #38BDF8;
+  background: #D4D4D8;
+}
+
+.reveal-on-scroll {
+  opacity: 0;
+  transform: translateY(14px);
+  transition: opacity var(--dur-layout) var(--ease-out), transform var(--dur-layout) var(--ease-out);
+}
+
+.reveal-on-scroll.is-visible {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 .portal-renderer-tag {

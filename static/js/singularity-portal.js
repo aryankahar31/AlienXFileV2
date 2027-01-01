@@ -1,22 +1,23 @@
 /* ==========================================================================
-   SINGULARITY — Real-Time WebGL2 / GLSL Particle Portal Engine
-   Zero external dependencies, adaptive quality, reduced-motion & 2D fallback.
+   OBSIDIAN — Real-Time Monochrome WebGL2 / GLSL 3D Sculptural Data Portal
+   Inspired by helical depth (aolkkke), upward transfer energy (bqdwuaq),
+   and matte obsidian geometry (poqewfx). Zero external dependencies.
    States: idle | file_detected | ready | processing | transferring | complete | error
    ========================================================================== */
 (function () {
   'use strict';
 
   var STATES = {
-    idle:          { label: 'STATE 01 · IDLE',         color: [0.0, 1.0, 0.533],  accent: [0.22, 0.74, 0.97], mode: 0 },
-    file_detected: { label: 'STATE 02 · DETECTED',     color: [0.0, 1.0, 0.533],  accent: [0.55, 1.0, 0.78],  mode: 1 },
-    ready:         { label: 'STATE 03 · READY',        color: [0.0, 1.0, 0.533],  accent: [0.22, 0.74, 0.97], mode: 2 },
-    processing:    { label: 'STATE 04 · PROCESSING',   color: [0.22, 0.74, 0.97], accent: [0.0, 1.0, 0.533],  mode: 3 },
-    transferring:  { label: 'STATE 05 · TRANSFERRING', color: [0.22, 0.74, 0.97], accent: [0.0, 1.0, 0.533],  mode: 4 },
-    complete:      { label: 'STATE 06 · COMPLETE',     color: [0.0, 1.0, 0.533],  accent: [0.75, 1.0, 0.90],  mode: 5 },
-    error:         { label: 'STATE 07 · ERROR',        color: [0.957, 0.247, 0.369], accent: [0.96, 0.62, 0.04], mode: 6 }
+    idle:          { label: 'IDLE · HELIX',           color: [1.0, 1.0, 1.0],       accent: [0.58, 0.58, 0.64],  mode: 0 },
+    file_detected: { label: 'DETECTED · FIELD',       color: [1.0, 1.0, 1.0],       accent: [0.85, 0.85, 0.90],  mode: 1 },
+    ready:         { label: 'READY · LATTICE',        color: [1.0, 1.0, 1.0],       accent: [0.72, 0.72, 0.78],  mode: 2 },
+    processing:    { label: 'PREPARING · CRYPTO',     color: [0.92, 0.92, 0.96],    accent: [0.55, 0.55, 0.62],  mode: 3 },
+    transferring:  { label: 'TRANSFERRING · STREAM',  color: [1.0, 1.0, 1.0],       accent: [0.78, 0.82, 0.88],  mode: 4 },
+    complete:      { label: 'COMPLETE · ALIENXCODE',  color: [1.0, 1.0, 1.0],       accent: [0.92, 0.92, 0.95],  mode: 5 },
+    error:         { label: 'ERROR · HALTED',         color: [0.957, 0.247, 0.369], accent: [0.96, 0.62, 0.04],  mode: 6 }
   };
 
-  function SingularityPortal(canvas, stageEl) {
+  function ObsidianPortal(canvas, stageEl) {
     this.canvas = canvas;
     this.stageEl = stageEl;
     this.stateKey = 'idle';
@@ -36,7 +37,7 @@
     this.payloadEl = stageEl ? stageEl.querySelector('[data-portal-payload]') : null;
 
     this.isMobile = window.innerWidth < 768;
-    this.particleCount = this.reducedMotion ? 320 : (this.isMobile ? 750 : 1800);
+    this.particleCount = this.reducedMotion ? 360 : (this.isMobile ? 750 : 2000);
 
     this.gl = null;
     this.ctx2d = null;
@@ -54,7 +55,7 @@
     this.init();
   }
 
-  SingularityPortal.prototype.init = function () {
+  ObsidianPortal.prototype.init = function () {
     this.resize();
     if (!this.reducedMotion && this.initWebGL2()) {
       if (this.rendererEl) this.rendererEl.textContent = 'WebGL2 · ' + this.particleCount + ' pts';
@@ -80,7 +81,7 @@
     }
   };
 
-  SingularityPortal.prototype.buildGeometry = function () {
+  ObsidianPortal.prototype.buildGeometry = function () {
     var n = this.particleCount;
     var idlePos = new Float32Array(n * 3);
     var readyPos = new Float32Array(n * 3);
@@ -88,56 +89,58 @@
     var seeds = new Float32Array(n * 3);
 
     for (var i = 0; i < n; i++) {
-      var u = (i / n) * Math.PI * 2.0;
-      var v = ((i * 2654435761) % 1000) / 1000 * Math.PI * 2.0;
+      var frac = i / n;
       var rSeed = ((i * 1597334677) % 1000) / 1000;
 
-      // STATE 01: Toroidal orbital singularity ring
-      var R = 0.62 + (rSeed - 0.5) * 0.14;
-      var r = 0.14 * (0.35 + 0.65 * Math.sin(v));
-      idlePos[i * 3]     = (R + r * Math.cos(v)) * Math.cos(u);
-      idlePos[i * 3 + 1] = (R + r * Math.cos(v)) * Math.sin(u);
-      idlePos[i * 3 + 2] = r * Math.sin(v) * 1.4;
+      // STATE 01: 3D Double-Helix Sculptural Ribbon (inspired by aolkkke)
+      var strand = (i % 2) * Math.PI;
+      var turns = 3.2;
+      var angle = frac * Math.PI * 2.0 * turns + strand;
+      var ribbonWidth = (((i * 2654435761) % 100) / 100 - 0.5) * 0.085;
+      var radius = 0.44 + Math.sin(frac * Math.PI) * 0.14;
+      idlePos[i * 3]     = Math.cos(angle) * radius;
+      idlePos[i * 3 + 1] = (frac * 2.0 - 1.0) * 0.82 + ribbonWidth;
+      idlePos[i * 3 + 2] = Math.sin(angle) * radius;
 
-      // STATE 03: Geometric octahedral / file-frame lattice
-      var face = i % 12;
+      // STATE 03: Precision Architectural Cube Lattice
+      var edge = i % 12;
       var t = rSeed * 2.0 - 1.0;
-      var s = 0.54;
+      var s = 0.52;
       var rx = 0, ry = 0, rz = 0;
-      if (face < 4) {
-        rx = (face % 2 === 0 ? -s : s);
-        ry = (face < 2 ? -s : s);
+      if (edge < 4) {
+        rx = (edge % 2 === 0 ? -s : s);
+        ry = (edge < 2 ? -s : s);
         rz = t * s;
-      } else if (face < 8) {
+      } else if (edge < 8) {
         rx = t * s;
-        ry = ((face - 4) % 2 === 0 ? -s : s);
-        rz = ((face - 4) < 2 ? -s : s);
+        ry = ((edge - 4) % 2 === 0 ? -s : s);
+        rz = ((edge - 4) < 2 ? -s : s);
       } else {
-        rx = ((face - 8) % 2 === 0 ? -s : s);
+        rx = ((edge - 8) % 2 === 0 ? -s : s);
         ry = t * s;
-        rz = ((face - 8) < 2 ? -s : s);
+        rz = ((edge - 8) < 2 ? -s : s);
       }
       readyPos[i * 3]     = rx;
       readyPos[i * 3 + 1] = ry;
       readyPos[i * 3 + 2] = rz;
 
-      // STATE 06: ALIENXCODE X convergence emblem
+      // STATE 06: Sculptural ALIENXCODE X Emblem
       var arm = i % 2 === 0 ? 1.0 : -1.0;
       var diag = (rSeed * 2.0 - 1.0) * 0.62;
-      var spread = (((i * 7919) % 100) / 100 - 0.5) * 0.09;
+      var spread = (((i * 7919) % 100) / 100 - 0.5) * 0.07;
       completePos[i * 3]     = diag + spread;
       completePos[i * 3 + 1] = diag * arm - spread * arm;
-      completePos[i * 3 + 2] = (((i * 104729) % 100) / 100 - 0.5) * 0.14;
+      completePos[i * 3 + 2] = (((i * 104729) % 100) / 100 - 0.5) * 0.12;
 
       seeds[i * 3]     = rSeed;
-      seeds[i * 3 + 1] = u;
+      seeds[i * 3 + 1] = angle;
       seeds[i * 3 + 2] = (i % 7) / 7.0;
     }
 
     return { idlePos: idlePos, readyPos: readyPos, completePos: completePos, seeds: seeds };
   };
 
-  SingularityPortal.prototype.initWebGL2 = function () {
+  ObsidianPortal.prototype.initWebGL2 = function () {
     var gl = this.canvas.getContext('webgl2', { alpha: true, antialias: true, powerPreference: 'high-performance' });
     if (!gl) return false;
     this.gl = gl;
@@ -159,49 +162,44 @@
       'out float vAlpha;\n' +
       'mat2 rot(float a){ float c=cos(a), s=sin(a); return mat2(c,-s,s,c); }\n' +
       'void main() {\n' +
-      '  float t = uTime * 0.45;\n' +
+      '  float t = uTime * 0.42;\n' +
       '  vec3 p = aIdle;\n' +
-      '  // File detected expansion (mode 1)\n' +
       '  float mDetect = clamp(1.0 - abs(uMode - 1.0), 0.0, 1.0);\n' +
-      '  // Ready geometric cube (mode 2)\n' +
-      '  float mReady = clamp(1.0 - abs(uMode - 2.0), 0.0, 1.0);\n' +
-      '  // Processing vortex (mode 3)\n' +
-      '  float mProc = clamp(1.0 - abs(uMode - 3.0), 0.0, 1.0);\n' +
-      '  // Transferring stream (mode 4)\n' +
-      '  float mTrans = clamp(1.0 - abs(uMode - 4.0), 0.0, 1.0);\n' +
-      '  // Complete X emblem (mode 5)\n' +
-      '  float mComp = clamp(1.0 - abs(uMode - 5.0), 0.0, 1.0);\n' +
-      '  // Error ring (mode 6)\n' +
-      '  float mErr = clamp(1.0 - abs(uMode - 6.0), 0.0, 1.0);\n' +
+      '  float mReady  = clamp(1.0 - abs(uMode - 2.0), 0.0, 1.0);\n' +
+      '  float mProc   = clamp(1.0 - abs(uMode - 3.0), 0.0, 1.0);\n' +
+      '  float mTrans  = clamp(1.0 - abs(uMode - 4.0), 0.0, 1.0);\n' +
+      '  float mComp   = clamp(1.0 - abs(uMode - 5.0), 0.0, 1.0);\n' +
+      '  float mErr    = clamp(1.0 - abs(uMode - 6.0), 0.0, 1.0);\n' +
       '  p = mix(p, aReady, mReady);\n' +
       '  p = mix(p, aComplete, mComp);\n' +
-      '  p *= (1.0 + mDetect * 0.22 * sin(t * 2.5 + aSeed.y));\n' +
+      '  p *= (1.0 + mDetect * 0.18 * sin(t * 2.2 + aSeed.y));\n' +
       '  if (mProc > 0.01) {\n' +
-      '    float swirl = t * 2.8 + aSeed.x * 6.2831;\n' +
-      '    p.xy = rot(swirl * mProc) * p.xy * (1.0 - 0.3 * mProc);\n' +
+      '    float swirl = t * 2.4 + aSeed.x * 6.2831;\n' +
+      '    p.xz = rot(swirl * mProc) * p.xz * (1.0 - 0.28 * mProc);\n' +
       '  }\n' +
+      '  // Upward directional transfer stream (inspired by bqdwuaq)\n' +
       '  if (mTrans > 0.01) {\n' +
-      '    float zFlow = fract(aSeed.x + uTime * (0.4 + uProgress * 0.9)) * 2.0 - 1.0;\n' +
-      '    vec3 streamP = vec3(cos(aSeed.y) * (0.28 + 0.16 * aSeed.z), sin(aSeed.y) * (0.28 + 0.16 * aSeed.z), zFlow);\n' +
+      '    float yFlow = fract(aSeed.x + uTime * (0.45 + uProgress * 0.85)) * 1.8 - 0.9;\n' +
+      '    float rad = 0.22 + 0.18 * (1.0 - abs(yFlow));\n' +
+      '    vec3 streamP = vec3(cos(aSeed.y) * rad, yFlow, sin(aSeed.y) * rad);\n' +
       '    p = mix(p, streamP, mTrans);\n' +
       '  }\n' +
       '  if (mErr > 0.01) {\n' +
-      '    p = mix(p, aIdle * 0.85, mErr);\n' +
+      '    p = mix(p, aIdle * 0.88, mErr);\n' +
       '  }\n' +
-      '  // Subtle orbital rotation + pointer parallax\n' +
-      '  float spin = t * (0.55 - mComp * 0.35 - mErr * 0.4);\n' +
-      '  p.xz = rot(spin + uPointer.x * 0.35) * p.xz;\n' +
-      '  p.yz = rot(0.32 + uPointer.y * 0.25) * p.yz;\n' +
+      '  float spin = t * (0.52 - mComp * 0.36 - mErr * 0.42);\n' +
+      '  p.xz = rot(spin + uPointer.x * 0.32) * p.xz;\n' +
+      '  p.yz = rot(0.18 + uPointer.y * 0.22) * p.yz;\n' +
       '  float z = p.z + 2.35;\n' +
       '  float fov = 1.55;\n' +
       '  float aspect = uResolution.x / max(uResolution.y, 1.0);\n' +
       '  vec2 proj = (p.xy * fov) / z;\n' +
       '  proj.x /= aspect;\n' +
       '  gl_Position = vec4(proj, p.z * 0.1, 1.0);\n' +
-      '  float depthScale = clamp(2.6 / z, 0.7, 2.2);\n' +
-      '  gl_PointSize = (2.2 + aSeed.z * 2.4) * depthScale;\n' +
-      '  vColor = mix(uColorA, uColorB, aSeed.x);\n' +
-      '  vAlpha = clamp(0.35 + 0.55 * (1.2 - p.z * 0.4), 0.18, 0.92);\n' +
+      '  float depthNorm = clamp((1.0 - p.z) * 0.55, 0.12, 1.0);\n' +
+      '  gl_PointSize = (1.8 + aSeed.z * 2.0) * clamp(2.4 / z, 0.7, 1.9);\n' +
+      '  vColor = mix(uColorB, uColorA, depthNorm);\n' +
+      '  vAlpha = clamp(depthNorm * 0.92, 0.14, 0.94);\n' +
       '}\n';
 
     var fsSource = '#version 300 es\n' +
@@ -213,7 +211,7 @@
       '  vec2 c = gl_PointCoord - vec2(0.5);\n' +
       '  float d = length(c);\n' +
       '  if (d > 0.5) discard;\n' +
-      '  float core = smoothstep(0.5, 0.08, d);\n' +
+      '  float core = smoothstep(0.5, 0.12, d);\n' +
       '  fragColor = vec4(vColor, core * vAlpha);\n' +
       '}\n';
 
@@ -255,11 +253,11 @@
     };
 
     gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     return true;
   };
 
-  SingularityPortal.prototype.compileShader = function (gl, type, src) {
+  ObsidianPortal.prototype.compileShader = function (gl, type, src) {
     var sh = gl.createShader(type);
     gl.shaderSource(sh, src);
     gl.compileShader(sh);
@@ -270,13 +268,13 @@
     return sh;
   };
 
-  SingularityPortal.prototype.initCanvas2D = function () {
+  ObsidianPortal.prototype.initCanvas2D = function () {
     this.gl = null;
     this.ctx2d = this.canvas.getContext('2d');
     this.geom2d = this.buildGeometry();
   };
 
-  SingularityPortal.prototype.resize = function () {
+  ObsidianPortal.prototype.resize = function () {
     if (!this.canvas || !this.stageEl) return;
     var rect = this.stageEl.getBoundingClientRect();
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -287,7 +285,7 @@
     }
   };
 
-  SingularityPortal.prototype.onPointerMove = function (e) {
+  ObsidianPortal.prototype.onPointerMove = function (e) {
     if (!this.stageEl || this.reducedMotion) return;
     var rect = this.stageEl.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
@@ -295,19 +293,19 @@
     this.pointer.ty = ((e.clientY - rect.top) / rect.height - 0.5) * 2.0;
   };
 
-  SingularityPortal.prototype.onVisibility = function () {
+  ObsidianPortal.prototype.onVisibility = function () {
     this.paused = document.hidden;
     if (!this.paused && !this.reducedMotion && !this.disposed && !this.rafId) {
       this.rafId = requestAnimationFrame(this._tick);
     }
   };
 
-  SingularityPortal.prototype.onContextLost = function (e) {
+  ObsidianPortal.prototype.onContextLost = function (e) {
     e.preventDefault();
     this.paused = true;
   };
 
-  SingularityPortal.prototype.onContextRestored = function () {
+  ObsidianPortal.prototype.onContextRestored = function () {
     this.paused = false;
     this.initWebGL2();
     if (!this.reducedMotion && !this.rafId) {
@@ -315,7 +313,7 @@
     }
   };
 
-  SingularityPortal.prototype.onStateEvent = function (e) {
+  ObsidianPortal.prototype.onStateEvent = function (e) {
     var d = (e && e.detail) || {};
     var nextKey = STATES[d.state] ? d.state : 'idle';
     this.stateKey = nextKey;
@@ -333,7 +331,7 @@
     }
   };
 
-  SingularityPortal.prototype.applyHUD = function () {
+  ObsidianPortal.prototype.applyHUD = function () {
     var cfg = STATES[this.stateKey] || STATES.idle;
     if (this.stageEl) this.stageEl.setAttribute('data-state', this.stateKey);
     if (this.stateLabelEl) this.stateLabelEl.textContent = cfg.label;
@@ -344,18 +342,18 @@
     }
   };
 
-  SingularityPortal.prototype.tick = function (now) {
+  ObsidianPortal.prototype.tick = function (now) {
     this.rafId = null;
     if (this.disposed || this.paused) return;
     var elapsed = (now - this.startTime) * 0.001;
-    this.currentMode += (this.targetMode - this.currentMode) * 0.07;
+    this.currentMode += (this.targetMode - this.currentMode) * 0.08;
     this.pointer.x += (this.pointer.tx - this.pointer.x) * 0.06;
     this.pointer.y += (this.pointer.ty - this.pointer.y) * 0.06;
     this.renderFrame(elapsed);
     this.rafId = requestAnimationFrame(this._tick);
   };
 
-  SingularityPortal.prototype.renderFrame = function (elapsed) {
+  ObsidianPortal.prototype.renderFrame = function (elapsed) {
     var cfg = STATES[this.stateKey] || STATES.idle;
     if (this.gl && this.program) {
       var gl = this.gl;
@@ -382,7 +380,7 @@
         : (this.stateKey === 'ready' ? this.geom2d.readyPos : this.geom2d.idlePos);
       var cosA = Math.cos(elapsed * 0.35);
       var sinA = Math.sin(elapsed * 0.35);
-      ctx.fillStyle = this.stateKey === 'error' ? 'rgba(244, 63, 94, 0.72)' : 'rgba(0, 255, 136, 0.72)';
+      ctx.fillStyle = this.stateKey === 'error' ? 'rgba(244, 63, 94, 0.78)' : 'rgba(255, 255, 255, 0.75)';
       for (var i = 0; i < this.particleCount; i++) {
         var x = pos[i * 3];
         var y = pos[i * 3 + 1];
@@ -390,12 +388,12 @@
         var rx = x * cosA - z * sinA;
         var rz = x * sinA + z * cosA;
         var persp = 1.6 / (rz + 2.3);
-        ctx.fillRect(cx + rx * scale * persp, cy + y * scale * persp, 2.2, 2.2);
+        ctx.fillRect(cx + rx * scale * persp, cy + y * scale * persp, 2.0, 2.0);
       }
     }
   };
 
-  SingularityPortal.prototype.dispose = function () {
+  ObsidianPortal.prototype.dispose = function () {
     this.disposed = true;
     if (this.rafId) cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this._onResize);
@@ -412,15 +410,14 @@
     var canvas = document.getElementById('singularityCanvas');
     var stage = document.getElementById('singularityStage');
     if (!canvas || !stage) return;
-    window.AlienXPortal = new SingularityPortal(canvas, stage);
+    window.AlienXPortal = new ObsidianPortal(canvas, stage);
   }
 
-  // Defer GPU init slightly so core file-sharing controls are interactive first.
   document.addEventListener('DOMContentLoaded', function () {
     if ('requestIdleCallback' in window) {
-      window.requestIdleCallback(bootPortal, { timeout: 250 });
+      window.requestIdleCallback(bootPortal, { timeout: 220 });
     } else {
-      setTimeout(bootPortal, 30);
+      setTimeout(bootPortal, 25);
     }
   });
 })();
