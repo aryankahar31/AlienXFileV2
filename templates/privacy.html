@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -10,23 +10,12 @@
     <link rel="canonical" href="{{ site_url }}privacy">
     <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-    <style>
-        .doc h2 { font-size: 17px; font-weight: 700; margin: 26px 0 8px; }
-        .doc h2:first-child { margin-top: 0; }
-        .doc p, .doc li { font-size: 14px; line-height: 1.6; color: #444; margin-bottom: 10px; }
-        .doc ul { padding-left: 22px; margin-bottom: 12px; }
-        .doc li { margin-bottom: 6px; }
-        .doc strong { color: #111; }
-        .doc-meta { text-align: center; color: #888; font-size: 12px; margin-bottom: 4px; }
-        .doc-links { text-align: center; font-size: 13px; margin-top: 4px; }
-        .doc-links a { margin: 0 8px; }
-        body.dark .doc p, body.dark .doc li { color: #adbac7; }
-        body.dark .doc strong { color: #e6edf3; }
-        body.dark .doc-meta { color: #768390; }
-    </style>
+    <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
 </head>
-<body>
-    <main class="card">
+<body class="dark">
+    {% set active_nav = 'privacy' %}{% include '_navbar.html' %}
+    <div class="narrow-shell">
+    <main class="card doc">
         <h1>Privacy Policy</h1>
         <p class="doc-meta">AlienXFile — temporary file and text sharing. Last updated 4 October 2026.</p>
         <div class="doc">
@@ -51,6 +40,18 @@
                     providers&rdquo;. Website files are up to 1 GB per file.</li>
                 <li><strong>Password-protected shares</strong>: only encrypted content plus a random
                     salt and IV — never your password.</li>
+                <li><strong>Burn-after-download shares</strong>: a one-time flag is stored alongside
+                    the share. Opening the link shows a confirmation step so automated link previews
+                    do not consume it; confirming deletes the share record immediately after delivery
+                    and requests deletion of Vercel Blob storage objects.</li>
+                <li><strong>Live Room (My Devices)</strong>: paired devices share a random room code.
+                    Text snippets and file references posted to a room expire automatically after
+                    1 hour (capped at 50 items and 500 MB per room). Room codes you recently paired
+                    with may be saved locally in your browser (localStorage).</li>
+                <li><strong>Request Files links</strong>: a request stores its title, optional
+                    instructions, expiry, a secret management token for the creator, and metadata for
+                    submitted files (submitter name, filename, size, and share code). Submitters
+                    cannot view other submissions.</li>
             </ul>
 
             <h2>Password protection</h2>
@@ -149,11 +150,6 @@
             <a href="/support">Support</a>
         </p>
     </main>
-    <script>
-        if (localStorage.getItem('alienxfile_dark') === 'true' ||
-            (!localStorage.getItem('alienxfile_dark') && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-            document.body.classList.add('dark');
-        }
-    </script>
+    </div>
 </body>
 </html>

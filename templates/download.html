@@ -1,278 +1,55 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="referrer" content="no-referrer">
-    <title>AlienXFile - Download by Code</title>
+    <title>AlienXFile - Receive by Code</title>
     <meta name="robots" content="noindex, nofollow, noarchive">
+    <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
     <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-    <style>
-        .box {
-            width: 100%; min-width: 0; max-width: 780px;
-            padding: 40px 36px; background: #fff;
-            border: 3px solid #111; border-radius: 6px;
-            box-shadow: 4px 4px 0 #111;
-            text-align: center; overflow-wrap: anywhere;
-            animation: cardIn 0.4s ease-out;
-        }
-        h1 { margin: 0 0 24px; font-size: 28px; font-weight: 700; }
-        h2 { margin: 0 0 12px; font-size: 16px; font-weight: 700; }
-        p { margin: 0 0 16px; }
-
-        .error-msg {
-            color: #F05A9B; background: #fff1f2;
-            padding: 14px; border: 3px solid #F05A9B; border-radius: 6px;
-            box-shadow: 3px 3px 0 #F05A9B; margin-bottom: 20px;
-            text-align: left; font-weight: 600; font-size: 14px;
-        }
-
-        form { text-align: left; }
-        label { display: block; margin-bottom: 8px; font-weight: 700; font-size: 14px; }
-        .help { color: #888; font-size: 12px; }
-        .privacy { color: #888; font-size: 12px; }
-
-        input[type="text"] {
-            width: 100%; min-height: 48px; padding: 12px 16px;
-            border: 3px solid #111; border-radius: 6px;
-            background: #fff; color: #111; font: inherit;
-            font-size: 18px; margin-bottom: 8px; font-family: var(--font-main);
-            box-shadow: 3px 3px 0 #111;
-        }
-        input[type="text"]:focus { outline: none; box-shadow: 4px 4px 0 #111; }
-
-        input[type="password"] {
-            width: 100%; min-height: 48px; padding: 12px 16px;
-            border: 3px solid #111; border-radius: 6px;
-            background: #fff; color: #111; font: inherit;
-            font-size: 18px; margin-bottom: 8px; font-family: var(--font-main);
-            box-shadow: 3px 3px 0 #111;
-        }
-        input[type="password"]:focus { outline: none; box-shadow: 4px 4px 0 #111; }
-
-        .button {
-            display: flex; align-items: center; justify-content: center;
-            width: 100%; min-height: 48px; padding: 14px 16px;
-            border: 3px solid #111; border-radius: 6px;
-            background: var(--yellow); color: #111; font: inherit;
-            font-weight: 700; font-family: var(--font-main);
-            text-align: center; text-decoration: none; cursor: pointer;
-            box-shadow: 4px 4px 0 #111; transition: all 0.1s ease;
-            font-size: 16px; text-transform: uppercase; letter-spacing: 0.5px;
-        }
-        .button:hover { transform: translate(-2px, -2px); box-shadow: 6px 6px 0 #111; }
-        .button:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #111; }
-        .button.secondary { background: var(--cream); text-transform: none; letter-spacing: 0; }
-        .button[hidden] { display: none; }
-
-        .metadata {
-            margin: 0 0 20px; padding: 16px;
-            border: 3px solid #111; border-radius: 6px;
-            background: var(--cream); box-shadow: 3px 3px 0 #111;
-            text-align: left;
-        }
-        dt { font-weight: 700; font-size: 13px; margin-top: 10px; text-transform: uppercase; letter-spacing: 0.5px; color: #555; }
-        dt:first-child { margin-top: 0; }
-        dd { margin: 4px 0 0; font-size: 14px; }
-        .key {
-            font-family: 'Courier New', monospace; font-size: 20px; font-weight: 700;
-            letter-spacing: 0.15em; background: #fff; padding: 8px 14px;
-            border: 2px solid #111; border-radius: 4px; display: inline-block;
-        }
-
-        #textContent {
-            margin: 0 0 16px; padding: 16px;
-            border: 3px solid #111; border-radius: 6px;
-            background: #fff; color: #111;
-            font-family: 'Courier New', monospace; font-size: 14px;
-            line-height: 1.6; text-align: left; white-space: pre-wrap;
-            overflow-wrap: anywhere; max-height: 60vh; overflow: auto;
-            box-shadow: 3px 3px 0 #111;
-        }
-
-        .countdown-timer {
-            margin: 0 0 20px; padding: 12px 16px;
-            border: 3px solid #111; border-radius: 6px;
-            background: var(--cream); box-shadow: 3px 3px 0 #111;
-            font-size: 14px; font-weight: 600; text-align: center;
-        }
-        .countdown-timer.countdown-urgent {
-            color: #c0392b; border-color: #c0392b;
-            box-shadow: 3px 3px 0 #c0392b;
-        }
-
-        .password-prompt { text-align: left; }
-        .password-prompt h2 { margin-bottom: 8px; }
-
-        .markdown-preview {
-            margin: 0 0 16px; padding: 16px;
-            border: 3px solid #111; border-radius: 6px;
-            background: #fff; color: #111;
-            font-size: 14px; line-height: 1.6; text-align: left;
-            overflow-wrap: anywhere; max-height: 60vh; overflow: auto;
-            box-shadow: 3px 3px 0 #111;
-        }
-        .markdown-preview h1, .markdown-preview h2, .markdown-preview h3 { margin: 16px 0 8px; }
-        .markdown-preview h1 { font-size: 20px; }
-        .markdown-preview h2 { font-size: 18px; }
-        .markdown-preview h3 { font-size: 16px; }
-        .markdown-preview code {
-            background: #f4f4f4; padding: 2px 6px; border-radius: 3px;
-            font-family: 'Courier New', monospace; font-size: 13px;
-        }
-        .markdown-preview pre { background: #f4f4f4; padding: 12px; border-radius: 6px; overflow-x: auto; }
-        .markdown-preview pre code { background: none; padding: 0; }
-        .markdown-preview blockquote {
-            border-left: 4px solid #ccc; margin: 12px 0; padding: 8px 16px;
-            color: #666; font-style: italic;
-        }
-        .markdown-preview hr { border: none; border-top: 2px solid #ddd; margin: 16px 0; }
-
-        .share-link { margin-top: 20px; text-align: left; }
-        #detailsUrl { display: block; min-height: 44px; padding: 8px 0; word-break: break-all; font-size: 13px; }
-        #copyStatus { min-height: 1.6em; margin: 12px 0 0; color: #888; font-weight: 600; font-size: 13px; }
-        summary { cursor: pointer; min-height: 44px; padding: 8px 0; font-weight: 600; font-size: 14px; }
-        .qr-code {
-            display: block; width: 200px; max-width: 100%; height: auto;
-            margin: 12px auto; background: #fff;
-            border: 3px solid #111; box-shadow: 3px 3px 0 #111;
-        }
-
-        nav { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 24px; }
-        nav a {
-            display: inline-flex; align-items: center; min-height: 44px;
-            padding: 8px 16px; border: 2px solid #ccc; border-radius: 6px;
-            background: #fff; text-decoration: none; color: #666;
-            font-weight: 600; font-size: 13px; transition: all 0.1s ease;
-        }
-        nav a:hover { border-color: #111; color: #111; background: var(--yellow); }
-
-        .about-section {
-            margin-top: 24px; padding-top: 20px; border-top: 2px solid #ddd;
-        }
-        .about-section h2 { font-size: 14px; text-transform: uppercase; letter-spacing: 1px; color: #555; }
-        .about-section p { font-size: 12px; color: #888; line-height: 1.5; }
-        .about-section p:last-child { margin-bottom: 0; }
-
-        .preview-container { margin: 0 0 20px; }
-        .preview-media {
-            width: 100%; border-radius: 6px; display: block;
-            border: 3px solid #111; box-shadow: 4px 4px 0 #111;
-        }
-        .preview-image { max-height: 500px; object-fit: contain; background: #f8f8f8; }
-        .preview-video { max-height: 500px; background: #000; }
-        .preview-audio-card {
-            text-align: center; padding: 32px 20px;
-            border: 3px solid #111; border-radius: 6px;
-            box-shadow: 4px 4px 0 #111; background: var(--cream);
-        }
-        .preview-audio-icon { color: var(--cyan); margin-bottom: 12px; }
-        .preview-audio-name { font-weight: 700; font-size: 14px; margin-bottom: 16px; word-break: break-all; }
-        .preview-audio { width: 100%; max-width: 400px; }
-        .preview-pdf-container { border: 3px solid #111; border-radius: 6px; box-shadow: 4px 4px 0 #111; overflow: hidden; }
-        .preview-pdf { border: none; display: block; }
-        .preview-code-header {
-            display: flex; align-items: center; justify-content: space-between;
-            padding: 10px 16px; background: #e8e8e8;
-            border: 3px solid #111; border-bottom: none; border-radius: 6px 6px 0 0;
-            font-size: 13px; font-weight: 700;
-        }
-        .preview-code-filename { font-family: 'Courier New', monospace; }
-        .preview-code {
-            margin: 0; padding: 16px;
-            border: 3px solid #111; border-radius: 0 0 6px 6px;
-            background: #1e1e2e; color: #cdd6f4;
-            font-family: 'Courier New', monospace; font-size: 13px;
-            line-height: 1.5; text-align: left; white-space: pre-wrap;
-            overflow-wrap: anywhere; max-height: 500px; overflow: auto;
-            box-shadow: 3px 3px 0 #111; tab-size: 4;
-        }
-        .preview-loading { color: #888; font-style: italic; }
-
-        body.dark .preview-media { border-color: var(--cyan); box-shadow: 4px 4px 0 var(--cyan); }
-        body.dark .preview-image { background: #0d1117; }
-        body.dark .preview-audio-card { background: #0d1117; border-color: var(--cyan); box-shadow: 4px 4px 0 var(--cyan); }
-        body.dark .preview-audio-icon { color: var(--yellow); }
-        body.dark .preview-audio-name { color: #e6edf3; }
-        body.dark .preview-pdf-container { border-color: var(--cyan); box-shadow: 4px 4px 0 var(--cyan); }
-        body.dark .preview-code-header { background: #161b22; border-color: var(--cyan); color: #e6edf3; }
-        body.dark .preview-code { border-color: var(--cyan); box-shadow: 3px 3px 0 var(--cyan); }
-        body.dark .preview-loading { color: #484f58; }
-
-        .preview-code-controls { display: flex; gap: 6px; }
-        .preview-code-controls .copy-btn { padding: 4px 10px; font-size: 12px; min-height: auto; }
-
-        .lightbox { position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column; }
-        .lightbox[hidden] { display: none; }
-        .lightbox-overlay { position: absolute; inset: 0; background: rgba(0,0,0,0.92); }
-        .lightbox-toolbar {
-            position: relative; z-index: 2; display: flex; align-items: center; justify-content: center;
-            gap: 8px; padding: 10px 16px; background: rgba(0,0,0,0.8);
-        }
-        .lightbox-btn {
-            background: rgba(255,255,255,0.15); color: #fff; border: 1px solid rgba(255,255,255,0.25);
-            border-radius: 6px; min-width: 40px; min-height: 40px; font-size: 18px; font-weight: 700;
-            cursor: pointer; display: flex; align-items: center; justify-content: center;
-            transition: background 0.15s;
-        }
-        .lightbox-btn:hover { background: rgba(255,255,255,0.3); }
-        .lightbox-zoom-level { color: #fff; font-size: 14px; font-weight: 600; min-width: 50px; text-align: center; }
-        .lightbox-close { font-size: 24px; min-width: 44px; margin-left: 16px; }
-        .lightbox-viewport {
-            position: relative; z-index: 1; flex: 1; overflow: hidden; display: flex;
-            align-items: center; justify-content: center; cursor: grab;
-        }
-        .lightbox-viewport:active { cursor: grabbing; }
-        .lightbox-img {
-            max-width: 90vw; max-height: 85vh; object-fit: contain; transition: none;
-            transform-origin: center center; user-select: none; -webkit-user-drag: none;
-        }
-
-        body.dark .box { background: #161b22; border-color: var(--cyan); box-shadow: 4px 4px 0 var(--cyan); color: #e6edf3; }
-        body.dark h1, body.dark h2 { color: #e6edf3; }
-        body.dark .error-msg { background: #3d1219; border-color: #f85149; box-shadow: 3px 3px 0 #f85149; }
-        body.dark input[type="text"],
-        body.dark input[type="password"] { background: #0d1117; color: #e6edf3; border-color: var(--cyan); box-shadow: 3px 3px 0 var(--cyan); }
-        body.dark input[type="text"]:focus,
-        body.dark input[type="password"]:focus { box-shadow: 4px 4px 0 var(--cyan); }
-        body.dark .button { background: var(--cyan); color: #0d1117; border-color: #0d1117; }
-        body.dark .button.secondary { background: #21262d; color: #e6edf3; }
-        body.dark .metadata { background: #0d1117; border-color: var(--cyan); box-shadow: 3px 3px 0 var(--cyan); }
-        body.dark dt { color: #8b949e; }
-        body.dark dd { color: #e6edf3; }
-        body.dark .key { background: #0d1117; border-color: var(--cyan); color: var(--yellow); }
-        body.dark #textContent { background: #0d1117; color: #e6edf3; border-color: var(--cyan); box-shadow: 3px 3px 0 var(--cyan); }
-        body.dark .countdown-timer { background: #0d1117; border-color: var(--cyan); color: #e6edf3; }
-        body.dark .countdown-timer.countdown-urgent { color: #f85149; border-color: #f85149; }
-        body.dark .markdown-preview { background: #0d1117; color: #e6edf3; border-color: var(--cyan); box-shadow: 3px 3px 0 var(--cyan); }
-        body.dark .markdown-preview code { background: #161b22; color: #e6edf3; }
-        body.dark .markdown-preview pre { background: #161b22; }
-        body.dark .markdown-preview blockquote { border-left-color: #484f58; color: #8b949e; }
-        body.dark .qr-code { background: #fff; border-color: var(--cyan); box-shadow: 3px 3px 0 var(--cyan); }
-        body.dark nav a { background: #0d1117; border-color: #484f58; color: #8b949e; }
-        body.dark nav a:hover { border-color: var(--cyan); color: var(--yellow); background: #161b22; }
-        body.dark .about-section { border-top-color: #30363d; }
-        body.dark .about-section h2 { color: #8b949e; }
-        body.dark .about-section p { color: #484f58; }
-    </style>
+    <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/motion.js') }}" defer></script>
 </head>
-<body>
+<body class="dark">
+    {% set active_nav = 'receive' %}{% include '_navbar.html' %}
+    <div class="narrow-shell">
     <main class="box">
         {% if not share|default(none) %}
-            <h1>Download by Key</h1>
+            <h1>Receive by Code</h1>
             {% if error|default(none) %}
                 <div id="downloadError" class="error-msg" role="alert">{{ error }}</div>
             {% endif %}
             <form method="POST" action="{{ url_for('download_page') }}">
-                <label for="key">Share code</label>
+                <label for="key">Code</label>
                 <input id="key" name="key" type="text" inputmode="text" pattern="[A-Za-z0-9]{3,20}"
                        maxlength="20" required autocomplete="off"
+                       data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other"
+                       spellcheck="false" autocapitalize="off" autocorrect="off"
                        value="{{ key|default('', true) }}"
                        aria-describedby="keyHelp{% if error|default(none) %} downloadError{% endif %}"
                        {% if error|default(none) and key|default(none) %}aria-invalid="true"{% endif %}>
                 <p id="keyHelp" class="help">Enter the share code (letters and numbers).</p>
-                <button class="button" type="submit">Open Share</button>
+                <button class="button" type="submit">Receive</button>
+            </form>
+        {% elif share.burn_pending|default(false) %}
+            <h1>{{ share.name }}</h1>
+            <div class="error-msg" style="border-color:var(--status-warn);background:var(--status-warn-bg);color:var(--status-warn);">
+                <strong>One-time burn share:</strong> This content will be permanently deleted the moment you reveal or download it.
+            </div>
+            <dl class="metadata">
+                <dt>Code</dt>
+                <dd class="key">{{ share.key }}</dd>
+                <dt>Expires</dt>
+                <dd><time id="expiresAt" datetime="{{ share.expires }}" title="{{ share.expires }} (UTC)">{{ share.expires }} (UTC)</time></dd>
+                {% if share.type == 'file' %}
+                    <dt>File size</dt>
+                    <dd>{{ share.size|filesizeformat }} ({{ share.size }} bytes)</dd>
+                {% endif %}
+            </dl>
+            <form method="POST" action="{{ url_for('burn_consume', key=share.key) }}">
+                <button class="button" type="submit">Reveal / Download (Burns Share)</button>
             </form>
         {% else %}
             <h1>{{ share.name }}</h1>
@@ -424,10 +201,11 @@
 
         <section class="about-section" aria-labelledby="aboutHeading">
             <h2 id="aboutHeading">About AlienXFile</h2>
-            <p>Temporary file and text sharing. Files up to 1 GB. Larger files via Litterbox (~1 GB). Text up to {{ max_text_length }} characters.</p>
+            <p>Temporary file and text sharing. Files up to 1 GB (Vercel Blob primary storage, with Litterbox temporary fallback up to 1 GB). Text up to {{ max_text_length }} characters.</p>
             <p class="privacy">Anyone with a code or link can access the share until it expires. A code is not encryption.</p>
         </section>
     </main>
+    </div>
 
     {% if share|default(none) %}
     <script>

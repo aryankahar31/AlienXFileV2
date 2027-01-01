@@ -1,14 +1,16 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     {% set page_title = 'AlienXFile - Temporary File & Text Sharing' %}
     {% set description = 'Share files and text with AlienXFile using short codes and links. No account needed. Choose an expiration from one hour to three days.' %}
     <title>{{ page_title }}</title>
     <meta name="description" content="{{ description }}">
     <meta name="robots" content="index, follow">
+    <meta name="theme-color" content="#000000">
     <link rel="canonical" href="{{ site_url }}">
+    <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
     <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="AlienXFile">
@@ -22,245 +24,257 @@
     {{ {'@context': 'https://schema.org', '@type': 'WebSite', 'name': 'AlienXFile', 'alternateName': 'AlienXFile V2', 'url': site_url, 'description': description}|tojson }}
     </script>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
     <script src="{{ url_for('static', filename='upload.js') }}?v=9" defer></script>
+    <script src="{{ url_for('static', filename='js/motion.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/portal-bridge.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/singularity-portal.js') }}" defer></script>
 </head>
-<body>
+<body class="dark">
+    <canvas id="singularityCanvas" class="sky-canvas" aria-hidden="true"></canvas>
+    <a class="skip-link" href="#mainContent">Skip to transfer workspace</a>
 
-    <div class="loading-screen" id="loadingScreen">
-        <div class="floating-icons">
-            <span class="float-icon" style="top:16%;left:10%">&lt;/&gt;</span>
-            <span class="float-icon" style="top:24%;right:12%">$_</span>
-            <span class="float-icon" style="bottom:20%;left:16%">{}</span>
-            <span class="float-icon" style="bottom:28%;right:14%">#!</span>
-        </div>
-        <div class="loading-blocks">
-            <span class="loading-block">A</span>
-            <span class="loading-block">L</span>
-            <span class="loading-block">I</span>
-            <span class="loading-block">E</span>
-            <span class="loading-block">N</span>
-        </div>
-        <div class="loading-bar"><div class="loading-progress"></div></div>
-    </div>
+    {% set active_nav = 'send' %}{% set transparent_nav = true %}{% include '_navbar.html' %}
 
-    <main class="card">
-        <button type="button" class="dark-toggle" id="darkToggle" aria-label="Toggle dark mode">🌙</button>
-        <h1>AlienXFile</h1>
-        <p class="intro">Share files or text with a short code. No account needed.</p>
-        <noscript><p class="notice">JavaScript is required for uploads. Enable it and reload.</p></noscript>
-        <form id="uploadForm" action="/upload" method="post" enctype="multipart/form-data"
-              data-max-bytes="{{ upload_max_bytes }}" data-limit-label="1 GB"
-              data-litterbox-max-bytes="{{ litterbox_max_bytes }}"
-              data-max-text-length="{{ max_text_length }}">
-            <input type="hidden" name="storageProvider" id="storageProvider" value="vercel">
-            <fieldset id="uploadControls" disabled>
-            <legend class="visually-hidden">Share files or text</legend>
+    <main id="mainContent" class="page-shell elory-shell">
+        <section class="elory-hero" aria-label="File transfer workspace">
+            <div class="elory-constellation-spacer" aria-hidden="true"></div>
 
-            <fieldset class="mode-switch mode-switch--three">
-                <legend class="visually-hidden">Share mode</legend>
-                <input type="radio" id="modeFile" name="mode" value="file" checked>
-                <label for="modeFile">File</label>
-                <input type="radio" id="modeFolder" name="mode" value="folder">
-                <label for="modeFolder">Folder</label>
-                <input type="radio" id="modeText" name="mode" value="text">
-                <label for="modeText">Text</label>
-            </fieldset>
-
-            <div id="fileInputContainer">
-                <label for="fileInput" id="fileInputLabel">
-                    <span id="fileInputText">Drop files here or click to browse</span>
-                    <small>Up to 1 GB. Large files use temporary storage automatically.</small>
-                </label>
-                <input type="file" name="file" id="fileInput" multiple required aria-describedby="fileLimits" />
-                <p class="notice" id="fileLimits" aria-live="polite">Up to 1 GB per file.</p>
-                <p class="notice">Blocked: {{ banned_exts | join(', ') }}.</p>
-                <p class="notice paste-hint" id="pasteHint">You can also paste images from clipboard (Ctrl+V)</p>
-                <p class="notice" id="storageNote" hidden>Large file detected. It will be uploaded to temporary third-party storage.</p>
-                <p class="notice" id="multiFileNote" hidden aria-live="polite"></p>
-                <ul id="selectedFiles" aria-label="Selected files"></ul>
+            <div class="elory-heading-block">
+                <h1>AlienXFile</h1>
+                <p class="elory-subtitle">Share anything. Leave less behind.</p>
             </div>
 
-            <div id="textInputContainer" hidden>
-                <label for="textInput">Text to share</label>
-                <textarea name="text" id="textInput" placeholder="Paste or type text..." disabled aria-describedby="textLimit"></textarea>
-                <p class="notice" id="textLimit">Max {{ max_text_length }} characters.</p>
-                <div class="url-preview" id="urlPreview" hidden>
-                    <h4 class="url-preview-title" id="urlPreviewTitle"></h4>
-                    <p class="url-preview-desc" id="urlPreviewDesc"></p>
+            <div class="composer-surface elory-composer">
+                <noscript><p class="notice is-warn">JavaScript is required for uploads. Enable it and reload.</p></noscript>
+
+                <form id="uploadForm" action="/upload" method="post" enctype="multipart/form-data"
+                      data-max-bytes="{{ upload_max_bytes }}" data-limit-label="1 GB"
+                      data-litterbox-max-bytes="{{ litterbox_max_bytes }}"
+                      data-max-text-length="{{ max_text_length }}">
+                    <input type="hidden" name="storageProvider" id="storageProvider" value="vercel">
+
+                    <fieldset id="uploadControls" disabled>
+                        <legend class="visually-hidden">Share files or text</legend>
+
+                        <fieldset class="mode-switch mode-switch--three">
+                            <legend class="visually-hidden">Share mode</legend>
+                            <input type="radio" id="modeFile" name="mode" value="file" checked>
+                            <label for="modeFile">File</label>
+                            <input type="radio" id="modeFolder" name="mode" value="folder">
+                            <label for="modeFolder">Folder</label>
+                            <input type="radio" id="modeText" name="mode" value="text">
+                            <label for="modeText">Text</label>
+                        </fieldset>
+
+                        <div id="fileInputContainer">
+                            <label for="fileInput" id="fileInputLabel">
+                                <span class="dropzone-icon" aria-hidden="true">
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                                </span>
+                                <span id="fileInputText">Drop files here or click to browse</span>
+                                <small>Up to 1 GB per file · Ctrl+V / ⌘V to paste images</small>
+                            </label>
+                            <input type="file" name="file" id="fileInput" multiple required aria-describedby="fileLimits" />
+
+                            <div class="composer-meta-row">
+                                <p class="notice" id="fileLimits" aria-live="polite">Up to 1 GB per file.</p>
+                                <p class="notice paste-hint" id="pasteHint">Blocked: {{ banned_exts | join(', ') }}</p>
+                            </div>
+                            <p class="notice" id="storageNote" hidden>Large file detected. It will be uploaded to temporary third-party storage.</p>
+                            <p class="notice" id="multiFileNote" hidden aria-live="polite"></p>
+                            <ul id="selectedFiles" aria-label="Selected files"></ul>
+                        </div>
+
+                        <div id="textInputContainer" hidden>
+                            <label for="textInput">Text or URL to share</label>
+                            <textarea name="text" id="textInput" placeholder="Paste code, notes, or a link..." disabled aria-describedby="textLimit"></textarea>
+                            <p class="notice" id="textLimit">Max {{ max_text_length }} characters.</p>
+                            <div class="url-preview" id="urlPreview" hidden>
+                                <h4 class="url-preview-title" id="urlPreviewTitle"></h4>
+                                <p class="url-preview-desc" id="urlPreviewDesc"></p>
+                            </div>
+                        </div>
+
+                        <div class="expire-section">
+                            <label>Expires after</label>
+                            <div class="expire-presets" role="radiogroup" aria-label="Expiration time">
+                                <button type="button" class="preset-btn active" data-expire="1h" role="radio" aria-checked="true">1 Hour</button>
+                                <button type="button" class="preset-btn" data-expire="12h" role="radio" aria-checked="false">12 Hours</button>
+                                <button type="button" class="preset-btn" data-expire="24h" role="radio" aria-checked="false">1 Day</button>
+                                <button type="button" class="preset-btn" data-expire="72h" role="radio" aria-checked="false">3 Days</button>
+                            </div>
+                            <select name="expire" id="expire" hidden>
+                                <option value="1h" selected>1 Hour</option>
+                                <option value="12h">12 Hours</option>
+                                <option value="24h">1 Day</option>
+                                <option value="72h">3 Days</option>
+                            </select>
+                        </div>
+
+                        <details class="advanced-section">
+                            <summary>Advanced options</summary>
+                            <div class="advanced-inner">
+                                <div class="separate-code-section">
+                                    <label class="separate-code-toggle" for="burnAfterDownload">
+                                        <input type="checkbox" id="burnAfterDownload" name="burnAfterDownload" value="1">
+                                        <span>Burn after download (one-time self-destruct)</span>
+                                    </label>
+                                    <p class="notice" id="burnHint">Immediately deletes the share after the first download or view. Truly leave less behind.</p>
+                                </div>
+                                <div class="separate-code-section">
+                                    <label class="separate-code-toggle" for="separateCodes">
+                                        <input type="checkbox" id="separateCodes">
+                                        <span>Upload each file with a separate code</span>
+                                    </label>
+                                    <p class="notice" id="separateCodesHint">Generate a separate share code and link for every file instead of sharing all files under one code. Applies to the File tab; folder uploads always share one code.</p>
+                                </div>
+                                <div class="password-section">
+                                    <label for="sharePassword">Password protection (optional)</label>
+                                    <input type="password" id="sharePassword" name="sharePassword" placeholder="Encrypt in browser with AES-256-GCM" autocomplete="new-password">
+                                    <p class="notice">Encrypts locally via PBKDF2-SHA256 (100k iterations). Password never leaves your device.</p>
+                                    <p class="notice" id="passwordNotice" hidden aria-live="polite"></p>
+                                </div>
+                                <div class="custom-code-section">
+                                    <label for="customCode">Custom code (optional)</label>
+                                    <input type="text" id="customCode" name="customCode" pattern="[A-Za-z0-9]{3,20}" maxlength="20" placeholder="e.g. drop2027" inputmode="text" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off">
+                                    <p class="notice">3–20 alphanumeric characters. Leave empty for a secure random 8-character code.</p>
+                                </div>
+                            </div>
+                        </details>
+
+                        <div class="composer-actions">
+                            <button type="submit" class="elory-pill-cta">Create Transfer</button>
+                        </div>
+                    </fieldset>
+
+                    <button type="button" id="cancelUpload" hidden style="margin-top:10px;width:100%;">Cancel Transfer</button>
+                    <p id="cancelNotice" class="notice" hidden>Cancel stops this request. The server may already have stored completed chunks.</p>
+                </form>
+
+                <div class="transfer-hud">
+                    <p id="uploadStatus" role="status" aria-live="polite" aria-atomic="true">Ready to share.</p>
+                    <progress id="uploadProgress" max="100" value="0" aria-label="Upload progress" hidden></progress>
+                </div>
+
+                <section id="result" aria-label="Upload results" hidden></section>
+
+                <div class="history-section" id="uploadHistory">
+                    <h3 class="history-title">Recent Local Transfers</h3>
+                    <div class="history-list" id="historyList"></div>
+                    <button type="button" class="history-clear-btn" id="historyClear" hidden>Clear Local History</button>
                 </div>
             </div>
 
-            <div class="expire-section">
-                <label>Expire after:</label>
-                <div class="expire-presets" role="radiogroup" aria-label="Expiration time">
-                    <button type="button" class="preset-btn active" data-expire="1h" role="radio" aria-checked="true">1 Hour</button>
-                    <button type="button" class="preset-btn" data-expire="12h" role="radio" aria-checked="false">12 Hours</button>
-                    <button type="button" class="preset-btn" data-expire="24h" role="radio" aria-checked="false">1 Day</button>
-                    <button type="button" class="preset-btn" data-expire="72h" role="radio" aria-checked="false">3 Days</button>
-                </div>
-                <select name="expire" id="expire" hidden>
-                    <option value="1h" selected>1 Hour</option>
-                    <option value="12h">12 Hours</option>
-                    <option value="24h">1 Day</option>
-                    <option value="72h">3 Days</option>
-                </select>
+            <form action="/download" method="post" class="home-receive-bar" aria-label="Receive by code">
+                <label for="homeCodeInput" class="visually-hidden">Code</label>
+                <input type="text" id="homeCodeInput" name="key" class="field-input" pattern="[A-Za-z0-9]{3,20}" maxlength="20" required placeholder="Have a code? Enter code to receive..." autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off">
+                <button type="submit" class="btn-secondary" style="width:auto;min-height:42px;white-space:nowrap;">Receive</button>
+            </form>
+
+            <div class="quick-chips" aria-label="Quick tools">
+                <a href="/room" class="quick-chip">My Devices / Live Room</a>
+                <a href="/request" class="quick-chip">Request Files Link</a>
+                <a href="/download" class="quick-chip">Receive</a>
+                <a href="#developers" class="quick-chip">Rust CLI (axf)</a>
             </div>
 
-            <details class="advanced-section">
-                <summary>Advanced options</summary>
-                <div class="advanced-inner">
-                    <div class="separate-code-section">
-                        <label class="separate-code-toggle" for="separateCodes">
-                            <input type="checkbox" id="separateCodes">
-                            <span>Upload each file with a separate code</span>
-                        </label>
-                        <p class="notice" id="separateCodesHint">Generate a separate share code and link for every file instead of sharing all files under one code. Applies to the File tab; folder uploads always share one code.</p>
+            <p class="elory-footnote">
+                No account required · Installable PWA (Android Share menu) · Temporary sharing, not a backup
+            </p>
+        </section>
+
+        <section class="section-block reveal-on-scroll" aria-labelledby="workflowHeading">
+            <div class="section-header section-header--centered">
+                <h2 id="workflowHeading" class="section-title">Fast handoffs without persistent footprints.</h2>
+                <p class="section-lead">Anonymous, time-bounded transfers isolated behind strict HTTP security headers and browser-side encryption.</p>
+            </div>
+
+            <div class="architecture-grid">
+                <article class="arch-card">
+                    <div class="arch-index">01</div>
+                    <h3>Single, multi-file, or folder</h3>
+                    <p>Upload up to 1 GB per file or up to 50 files in one share code with automatic ZIP packaging or separate-code mode.</p>
+                </article>
+                <article class="arch-card">
+                    <div class="arch-index">02</div>
+                    <h3>Browser AES-256-GCM</h3>
+                    <p>Password-protected files, text, and EFM1 folder batches encrypt locally before upload. Passwords never reach the server.</p>
+                </article>
+                <article class="arch-card">
+                    <div class="arch-index">03</div>
+                    <h3>Automatic expiration</h3>
+                    <p>Choose 1 hour, 12 hours, 1 day, or 3 days. Expired shares immediately return HTTP 410 Gone and are purged during cleanup.</p>
+                </article>
+                <article class="arch-card">
+                    <div class="arch-index">04</div>
+                    <h3>Zero tracking</h3>
+                    <p>No cookies, no ads, no analytics. Private share pages send <code>Cache-Control: no-store</code> and <code>X-Robots-Tag: noindex</code>.</p>
+                </article>
+            </div>
+        </section>
+
+        <section id="developers" class="section-block reveal-on-scroll" aria-labelledby="developersHeading">
+            <div class="section-header section-header--centered">
+                <h2 id="developersHeading" class="section-title">Stateless MCP JSON-RPC 2.0 integration.</h2>
+                <p class="section-lead">Built-in Model Context Protocol endpoint (<code>POST /mcp</code>, enabled when <code>ALIENX_MCP_ENABLED=1</code>) with bearer auth and daily byte budgets.</p>
+            </div>
+
+            <div class="dev-grid">
+                <div class="dev-facts">
+                    <div class="dev-fact-item">
+                        <h4>5 Verified MCP Tools</h4>
+                        <p><code>upload_file</code>, <code>share_text</code>, <code>get_shared_content</code>, <code>get_shared_file</code>, and <code>check_share</code> over stateless JSON-RPC 2.0.</p>
                     </div>
-                    <div class="password-section">
-                        <label for="sharePassword">Password protection (optional)</label>
-                        <input type="password" id="sharePassword" name="sharePassword" placeholder="Leave empty for no password" autocomplete="new-password">
-                        <p class="notice">Encrypts content in your browser. Password never leaves your device.</p>
-                        <p class="notice" id="passwordNotice" hidden aria-live="polite"></p>
+                    <div class="dev-fact-item">
+                        <h4>Security &amp; Rate Isolation</h4>
+                        <p>Optional <code>MCP_API_KEY</code> bearer auth using constant-time comparison, separate MCP rate buckets, and strict encrypted-share privacy.</p>
                     </div>
-                    <div class="custom-code-section">
-                        <label for="customCode">Custom code (optional)</label>
-                        <input type="text" id="customCode" name="customCode" pattern="[A-Za-z0-9]{3,20}" maxlength="20" placeholder="e.g. aryan, hello89" inputmode="text" autocomplete="off">
-                        <p class="notice">3-20 letters or numbers. Leave empty for random code.</p>
+                    <div class="dev-fact-item">
+                        <h4>Flexible Expiry via MCP</h4>
+                        <p>Supports <code>1h</code>, <code>12h</code>, <code>24h</code>, <code>72h</code>, and <code>168h</code> (up to 7 days) with natural aliases like <code>1d</code>, <code>3d</code>, and <code>1 week</code>.</p>
                     </div>
                 </div>
-            </details>
 
-            <button type="submit">Share Now</button>
-            </fieldset>
-            <button type="button" id="cancelUpload" hidden>Cancel</button>
-            <p id="cancelNotice" class="notice" hidden>Cancel stops this request. Server may already be storing the file.</p>
-        </form>
-
-        <p id="uploadStatus" role="status" aria-live="polite" aria-atomic="true">Ready to share.</p>
-        <progress id="uploadProgress" max="100" value="0" aria-label="Upload progress" hidden></progress>
-        <p class="notice">Temporary sharing, not a backup. Anyone with a code or link can access the content until it expires.</p>
-        <section id="result" aria-label="Upload results" hidden></section>
-
-        <div class="history-section" id="uploadHistory">
-            <h3 class="history-title">Recent Uploads</h3>
-            <div class="history-list" id="historyList"></div>
-            <button type="button" class="history-clear-btn" id="historyClear" hidden>Clear History</button>
-        </div>
-
-        <hr class="divider">
-        <a href="/download" class="download-cta">
-            Have a code? Download a file
-            <small>Enter a code to retrieve shared content.</small>
-        </a>
-
-        <div class="about-section">
-            <p class="about-title">About AlienXFile</p>
-
-            <div class="how-grid">
-                <div class="how-step">
-                    <div class="how-step-num">1</div>
-                    <p>Choose file or text</p>
-                </div>
-                <div class="how-step">
-                    <div class="how-step-num">2</div>
-                    <p>Select expiration</p>
-                </div>
-                <div class="how-step">
-                    <div class="how-step-num">3</div>
-                    <p>Share it</p>
-                </div>
-                <div class="how-step">
-                    <div class="how-step-num">4</div>
-                    <p>Send the code</p>
+                <div class="code-panel">
+                    <div class="code-panel-head">
+                        <span>POST /mcp · JSON-RPC 2.0 (share_text)</span>
+                        <button type="button" class="code-copy-btn" data-copy-target="mcpExampleCode">Copy</button>
+                    </div>
+                    <pre><code id="mcpExampleCode">curl -X POST https://alienxfilev2.onrender.com/mcp \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $MCP_API_KEY" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+      "name": "share_text",
+      "arguments": {
+        "text": "Release checksums verified.",
+        "expire": "24h"
+      }
+    }
+  }'</code></pre>
                 </div>
             </div>
-
-            <div class="about-cards">
-                <div class="about-card">
-                    <h4>Storage</h4>
-                    <p>AlienXFile Storage for normal files (up to 1 GB). Litterbox for larger files (up to ~1 GB, third-party).</p>
-                </div>
-                <div class="about-card">
-                    <h4>Expiration</h4>
-                    <p>Files and text expire automatically. Choose 1 hour to 3 days. Keep your own backup.</p>
-                </div>
-            </div>
-
-            <p class="about-footer">Codes are not encryption. Avoid sharing sensitive content.</p>
-
-            <div class="features-grid">
-                <div class="feature-card">
-                    <div class="feature-icon">
-                        <svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
-                    </div>
-                    <h4>Easy Upload</h4>
-                    <p>Drag, drop, or click. Files up to 1 GB.</p>
-                </div>
-                <div class="feature-card">
-                    <div class="feature-icon">
-                        <svg viewBox="0 0 24 24"><path d="M15.67 4H14V2h-4v2H8.33C7.6 4 7 4.6 7 5.33v15.33C7 21.4 7.6 22 8.33 22h7.33c.74 0 1.34-.6 1.34-1.33V5.33C17 4.6 16.4 4 15.67 4z"/></svg>
-                    </div>
-                    <h4>Short Codes</h4>
-                    <p>Share a short code. Easy to remember, easy to type.</p>
-                </div>
-                <div class="feature-card">
-                    <div class="feature-icon">
-                        <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
-                    </div>
-                    <h4>Auto Expiry</h4>
-                    <p>Content disappears after your chosen duration.</p>
-                </div>
-                <div class="feature-card">
-                    <div class="feature-icon">
-                        <svg viewBox="0 0 24 24"><path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>
-                    </div>
-                    <h4>No Account</h4>
-                    <p>Just share and go. No sign-up required.</p>
-                </div>
-            </div>
-
-            <div class="tech-stack">
-                <span class="tech-badge">Python</span>
-                <span class="tech-badge">Flask</span>
-                <span class="tech-badge">Vercel Blob</span>
-                <span class="tech-badge">Litterbox</span>
-            </div>
-
-            <div class="connect-section">
-                <h4>Connect with the Developer</h4>
-                <div class="social-links">
-                    <a href="https://github.com/aryankahar31" target="_blank" class="social-link">
-                        <span class="social-icon"><svg viewBox="0 0 24 24"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg></span>
-                        GitHub
-                    </a>
-                    <a href="https://instagram.com/aryankahar31" target="_blank" class="social-link">
-                        <span class="social-icon"><svg viewBox="0 0 24 24"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zm0-2.163c-3.259 0-3.667.014-4.947.072-4.358.2-6.78 2.618-6.98 6.98-.059 1.281-.073 1.689-.073 4.948 0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98-1.281-.059-1.69-.073-4.949-.073zm0 5.838c-3.403 0-6.162 2.759-6.162 6.162s2.759 6.163 6.162 6.163 6.162-2.759 6.162-6.163c0-3.403-2.759-6.162-6.162-6.162zm0 10.162c-2.209 0-4-1.79-4-4 0-2.209 1.791-4 4-4s4 1.791 4 4c0 2.21-1.791 4-4 4zm6.406-11.845c-.796 0-1.441.645-1.441 1.44s.645 1.44 1.441 1.44c.795 0 1.439-.645 1.439-1.44s-.644-1.44-1.439-1.44z"/></svg></span>
-                        Instagram
-                    </a>
-                    <a href="https://x.com/aryankahar31" target="_blank" class="social-link">
-                        <span class="social-icon"><svg viewBox="0 0 24 24"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg></span>
-                        X
-                    </a>
-                    <a href="mailto:aryankahar3000@gmail.com" class="social-link">
-                        <span class="social-icon"><svg viewBox="0 0 24 24"><path d="M20 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"/></svg></span>
-                        Email
-                    </a>
-                </div>
-            </div>
-        </div>
+        </section>
     </main>
 
-<script id="bannedExtensions" type="application/json">{{ banned_exts | tojson }}</script>
-<script>
-    window.addEventListener('load', function() {
-        setTimeout(function() {
-            document.getElementById('loadingScreen').classList.add('hidden');
-        }, 1600);
-        if (localStorage.getItem('alienxfile_dark') === 'true' ||
-            (!localStorage.getItem('alienxfile_dark') && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-            document.body.classList.add('dark');
-        }
-    });
-</script>
+    <footer class="site-footer">
+        <div class="site-footer-inner">
+            <span><strong>ALIENXCODE</strong> · AlienXFile</span>
+            <div class="footer-links">
+                <a href="/">Home</a>
+                <a href="/download">Receive</a>
+                <a href="/privacy">Privacy</a>
+                <a href="/terms">Terms</a>
+                <a href="/support">Support</a>
+                <a href="https://github.com/aryankahar31/AlienXFileV2" target="_blank" rel="noopener noreferrer">GitHub</a>
+            </div>
+        </div>
+    </footer>
+
+    <script id="bannedExtensions" type="application/json">{{ banned_exts | tojson }}</script>
 </body>
 </html>

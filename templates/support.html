@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -10,30 +10,12 @@
     <link rel="canonical" href="{{ site_url }}support">
     <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-    <style>
-        .doc h2 { font-size: 17px; font-weight: 700; margin: 26px 0 8px; }
-        .doc h2:first-child { margin-top: 0; }
-        .doc p, .doc li { font-size: 14px; line-height: 1.6; color: #444; margin-bottom: 10px; }
-        .doc ul { padding-left: 22px; margin-bottom: 12px; }
-        .doc li { margin-bottom: 6px; }
-        .doc strong { color: #111; }
-        .doc-meta { text-align: center; color: #888; font-size: 12px; margin-bottom: 4px; }
-        .doc-links { text-align: center; font-size: 13px; margin-top: 4px; }
-        .doc-links a { margin: 0 8px; }
-        .support-box {
-            border: var(--border-light); border-radius: var(--radius);
-            padding: 16px 18px; background: var(--cream); margin-bottom: 16px;
-            box-shadow: var(--shadow-sm);
-        }
-        .support-box p:last-child { margin-bottom: 0; }
-        body.dark .doc p, body.dark .doc li { color: #adbac7; }
-        body.dark .doc strong { color: #e6edf3; }
-        body.dark .doc-meta { color: #768390; }
-        body.dark .support-box { background: #0d1117; border-color: #30363d; }
-    </style>
+    <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
 </head>
-<body>
-    <main class="card">
+<body class="dark">
+    {% set active_nav = 'support' %}{% include '_navbar.html' %}
+    <div class="narrow-shell">
+    <main class="card doc">
         <h1>Support</h1>
         <p class="doc-meta">AlienXFile — temporary file and text sharing.</p>
         <div class="doc">
@@ -80,11 +62,6 @@
             <a href="/support">Support</a>
         </p>
     </main>
-    <script>
-        if (localStorage.getItem('alienxfile_dark') === 'true' ||
-            (!localStorage.getItem('alienxfile_dark') && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-            document.body.classList.add('dark');
-        }
-    </script>
+    </div>
 </body>
 </html>

@@ -597,7 +597,7 @@ def _active_share(code):
     every read tool reports the same message for both.
     """
     db = flask_app.get_db()
-    row = flask_app.query(db, 'SELECT * FROM shares WHERE key = ?', (code,)).fetchone()
+    row = flask_app.find_share_by_key(db, code)
     if row is None or row['expires'] <= time.time():
         return None
     return row
@@ -605,7 +605,7 @@ def _active_share(code):
 
 def _any_share_row(code):
     db = flask_app.get_db()
-    return flask_app.query(db, 'SELECT * FROM shares WHERE key = ?', (code,)).fetchone()
+    return flask_app.find_share_by_key(db, code)
 
 
 def _protected_payload(code, details, share_url, download_url):
@@ -1009,37 +1009,25 @@ def _tool_share_text(args):
     })
 
 
-def _inline_text(code, details):
-    """Return inline text for small text-like files via the preview endpoint."""
-    if details['size'] > 100_000:
-        return None
-    if flask_app._preview_category(details['name'] or '') != 'code':
-        return None
-    result = flask_app.preview_file(code)
-    if isinstance(result, tuple):
-        body, status = result[0], result[1]
-    else:
-        body, status = result, getattr(result, 'status_code', 500)
-    if status != 200 or not hasattr(body, 'get_json'):
-        return None
-    payload = body.get_json() or {}
-    if payload.get('truncated'):
-        return None
-    text = payload.get('content')
-    return text if isinstance(text, str) else None
+def _inline_text(row):
+    """Return inline text for small text-like files via the internal-only helper (never public preview_file)."""
+    return flask_app._read_file_inline_text(row)
 
 
 def _tool_get_shared_content(args):
     code = _share_code(args)
-    row = _active_share(code)
-    if row is None:
+    db = flask_app.get_db()
+    try:
+        row, is_burn, _ = flask_app.resolve_share_access(db, code, mode='metadata')
+    except flask_app.ShareAccessError:
         raise ToolError(NOT_FOUND_MESSAGE)
+    canonical_code = row['key']
     details = flask_app.share_details(row)
-    share_url, download_url = _share_urls(code)
+    share_url, download_url = _share_urls(canonical_code)
     if _is_encrypted(row):
-        return _dump(_protected_payload(code, details, share_url, download_url))
+        return _dump(_protected_payload(canonical_code, details, share_url, download_url))
     base = {
-        'code': code,
+        'code': canonical_code,
         'type': details['type'],
         'filename': details['name'],
         'size': details['size'],
@@ -1049,6 +1037,11 @@ def _tool_get_shared_content(args):
         'download_url': download_url,
     }
     if details['type'] == 'text':
+        if is_burn:
+            try:
+                flask_app.resolve_share_access(db, canonical_code, mode='content', consume_burn=True)
+            except flask_app.ShareAccessError:
+                raise ToolError(NOT_FOUND_MESSAGE)
         text = details.get('content') or ''
         base.update({'text': text, 'length': len(text)})
         return _dump(base)
@@ -1057,8 +1050,15 @@ def _tool_get_shared_content(args):
                  for entry in (details.get('files') or []) if isinstance(entry, dict)]
         base.update({'file_count': len(files), 'files': files})
         return _dump(base)
-    text = _inline_text(code, details)
+    # Read inline text via internal helper BEFORE burning so small text files succeed
+    # and large/binary shares are never destroyed when only a download_url is returned.
+    text = _inline_text(row)
     if text is not None:
+        if is_burn:
+            try:
+                flask_app.resolve_share_access(db, canonical_code, mode='content', consume_burn=True)
+            except flask_app.ShareAccessError:
+                raise ToolError(NOT_FOUND_MESSAGE)
         base.update({'content_available': True, 'text': text})
     else:
         base.update({'content_available': False,
@@ -1072,12 +1072,13 @@ def _tool_get_shared_file(args):
     row = _active_share(code)
     if row is None:
         raise ToolError(NOT_FOUND_MESSAGE)
+    canonical_code = row['key']
     details = flask_app.share_details(row)
-    share_url, download_url = _share_urls(code)
+    share_url, download_url = _share_urls(canonical_code)
     if _is_encrypted(row):
-        return _dump(_protected_payload(code, details, share_url, download_url))
+        return _dump(_protected_payload(canonical_code, details, share_url, download_url))
     return _dump({
-        'code': code,
+        'code': canonical_code,
         'type': details['type'],
         'filename': details['name'],
         'size': details['size'],

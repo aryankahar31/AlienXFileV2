@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -10,23 +10,12 @@
     <link rel="canonical" href="{{ site_url }}terms">
     <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-    <style>
-        .doc h2 { font-size: 17px; font-weight: 700; margin: 26px 0 8px; }
-        .doc h2:first-child { margin-top: 0; }
-        .doc p, .doc li { font-size: 14px; line-height: 1.6; color: #444; margin-bottom: 10px; }
-        .doc ul { padding-left: 22px; margin-bottom: 12px; }
-        .doc li { margin-bottom: 6px; }
-        .doc strong { color: #111; }
-        .doc-meta { text-align: center; color: #888; font-size: 12px; margin-bottom: 4px; }
-        .doc-links { text-align: center; font-size: 13px; margin-top: 4px; }
-        .doc-links a { margin: 0 8px; }
-        body.dark .doc p, body.dark .doc li { color: #adbac7; }
-        body.dark .doc strong { color: #e6edf3; }
-        body.dark .doc-meta { color: #768390; }
-    </style>
+    <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
 </head>
-<body>
-    <main class="card">
+<body class="dark">
+    {% set active_nav = 'terms' %}{% include '_navbar.html' %}
+    <div class="narrow-shell">
+    <main class="card doc">
         <h1>Terms of Service</h1>
         <p class="doc-meta">AlienXFile — temporary file and text sharing. Last updated 4 October 2026.</p>
         <div class="doc">
@@ -62,7 +51,10 @@
             <p>A share code is not encryption: anyone with the code can read a share that is not
             password-protected. Password protection encrypts content in your browser before it is
             uploaded; the password is never sent to the server, and a lost password cannot be
-            recovered.</p>
+            recovered. Optional burn-after-download shares delete themselves after the first
+            confirmed reveal or download. Live Room codes grant access to items posted in that room
+            until their 1-hour expiry, and Request Files management links grant access to all files
+            submitted to that request — keep those links private.</p>
 
             <h2>5. Age requirement</h2>
             <p>You must be at least <strong>13 years old</strong> to use the service. If you are
@@ -115,11 +107,6 @@
             <a href="/support">Support</a>
         </p>
     </main>
-    <script>
-        if (localStorage.getItem('alienxfile_dark') === 'true' ||
-            (!localStorage.getItem('alienxfile_dark') && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-            document.body.classList.add('dark');
-        }
-    </script>
+    </div>
 </body>
 </html>

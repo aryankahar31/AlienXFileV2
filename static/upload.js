@@ -93,6 +93,7 @@ passwordInput.addEventListener("input", () => {
 // Advanced option: upload each file with a separate code (default OFF).
 // ══════════════════════════════════════════════════════════════════════════════
 const separateCodesInput = document.getElementById("separateCodes");
+const burnInput = document.getElementById("burnAfterDownload");
 
 function separateCodesEnabled(mode) {
     return mode === "file" && Boolean(separateCodesInput && separateCodesInput.checked);
@@ -305,10 +306,23 @@ const ENCRYPTED_BATCH_WARN_BYTES = 200000000;
 
 function syncPasswordState() {
     const note = document.getElementById("passwordNotice");
-    if (!note) return;
+    const burnHint = document.getElementById("burnHint");
     const mode = form.elements.mode.value;
+    const isFileOrFolder = mode === "file" || mode === "folder";
+    const hasPassword = Boolean(passwordInput.value);
+    if (burnInput) {
+        const blockBurn = isFileOrFolder && hasPassword;
+        if (blockBurn) burnInput.checked = false;
+        burnInput.disabled = blockBurn;
+        if (burnHint) {
+            burnHint.textContent = blockBurn
+                ? "Burn after download is unavailable for password-protected files and folders."
+                : "Immediately deletes the share after the first download or view. Truly leave less behind.";
+        }
+    }
+    if (!note) return;
     const batchMode = mode === "folder" || (mode === "file" && fileInput.files.length > 1);
-    const show = Boolean(passwordInput.value) && batchMode;
+    const show = hasPassword && batchMode;
     note.hidden = !show;
     note.textContent = show
         ? "Every file in this batch is encrypted in your browser before upload, and stays encrypted until the recipient enters the password. Batches over 200 MB total are held in browser memory and may be slow."
@@ -734,6 +748,12 @@ form.addEventListener("submit", async event => {
     const text = textInput.value;
     const password = passwordInput.value;
     const customKey = customKeyInput.value.trim();
+    const burnAfterDownload = Boolean(burnInput && burnInput.checked && !burnInput.disabled);
+
+    if ((mode === "file" || mode === "folder") && password && burnAfterDownload) {
+        status.textContent = "Burn after download cannot be combined with password protection for files or folders.";
+        return;
+    }
 
     if (mode === "text" && (!text.trim() || Array.from(text).length > maxTextLength)) {
         status.textContent = `Enter non-blank text of at most ${maxTextLength.toLocaleString()} characters.`;
@@ -810,6 +830,7 @@ form.addEventListener("submit", async event => {
             const data = new FormData();
             data.append("expire", expire);
             if (customKey) data.append("customKey", customKey);
+            if (burnAfterDownload && !encrypting) data.append("burnAfterDownload", "1");
             if (encrypting) {
                 let encrypted;
                 try {
@@ -878,6 +899,7 @@ form.addEventListener("submit", async event => {
                     data.append("expire", expire);
                     if (mode === "file" || mode === "folder") data.append("storageProvider", storageProvider);
                     if (customKey) data.append("customKey", customKey);
+                    if (burnAfterDownload && !(mode !== "text" && password)) data.append("burnAfterDownload", "1");
 
                     if (mode === "text") {
                         if (password && hasCrypto) {
@@ -972,6 +994,7 @@ form.addEventListener("submit", async event => {
                     }
                     status.textContent = `${label}: file uploaded to storage. Saving share record...`;
                     const savePayload = { url: litterboxUrl, name: file.name, size: file.size, expire, ...(customKey ? { customKey } : {}) };
+                    if (burnAfterDownload && !litterboxEncrypted) savePayload.burnAfterDownload = true;
                     if (litterboxEncrypted) {
                         savePayload.salt = litterboxSalt;
                         savePayload.iv = litterboxIv;

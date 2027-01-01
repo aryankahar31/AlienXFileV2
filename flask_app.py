@@ -137,6 +137,9 @@ app.config.update(
     MAX_TEXT_LENGTH=100_000,
     UPLOAD_RATE_LIMIT=30,
     LOOKUP_RATE_LIMIT=30,
+    # Valid Live Room polling gets a dedicated bucket sized for several users
+    # behind a shared college/office NAT IP (3000 polls / 10 min = 5 req/s).
+    ROOM_POLL_RATE_LIMIT=int(os.environ.get('ROOM_POLL_RATE_LIMIT', 3000)),
     # One share page makes 1 lookup + typically 1 preview call (code files) or
     # ~3-5 for media (browser range/preload probes). Keep preview at 2x lookup so
     # ordinary browsing never bottlenecks on it, while capping probing at 60
@@ -416,15 +419,43 @@ def client_address():
         return 'unknown'
 
 
+def check_rate_limit(action, limit, window):
+    """Increment per-IP counter for `action`; return Retry-After seconds if over `limit`, else None."""
+    address = client_address()
+    now = time.time()
+    db = get_db()
+    with transaction(db):
+        query(db, 'DELETE FROM rate_limits WHERE started <= ? AND action = ?', (now - window, action))
+        query(db, '''DELETE FROM rate_limits
+                     WHERE started <= ? AND action <> 'mcp_bytes' ''',
+              (now - max(app.config['RATE_WINDOW_SECONDS'], app.config['MCP_RATE_WINDOW']),))
+        query(db, '''INSERT INTO rate_limits VALUES (?, ?, ?, 1)
+                      ON CONFLICT(ip, action) DO UPDATE SET hits = rate_limits.hits + 1''',
+                   (address, action, now))
+        row = query(db, 'SELECT hits, started FROM rate_limits WHERE ip = ? AND action = ?',
+                         (address, action)).fetchone()
+    if row['hits'] > limit:
+        return max(1, int(row['started'] + window - now) + 1)
+    return None
+
+
 @app.before_request
 def limit_requests():
     payload = None
-    if request.endpoint in {'upload', 'upload_folder', 'upload_litterbox'}:
+    if request.endpoint in {'upload', 'upload_folder', 'upload_litterbox',
+                            'features.api_room_create', 'features.api_room_upload',
+                            'features.api_request_create',
+                            'features.api_request_submit', 'features.share_target'} or (
+        request.endpoint == 'features.api_room_items' and request.method == 'POST'
+    ):
         action, limit = 'upload', app.config['UPLOAD_RATE_LIMIT']
         window = app.config['RATE_WINDOW_SECONDS']
     elif request.endpoint in {'download_details', 'download_direct', 'share_qr',
-                              'bulk_download', 'download_folder_file', 'download_folder_zip',
-                              'download_folder_cipher'} or (
+                              'burn_consume', 'bulk_download', 'download_folder_file',
+                              'download_folder_zip', 'download_folder_cipher',
+                              'features.live_room_page',
+                              'features.room_qr', 'features.request_drop_page',
+                              'features.request_qr'} or (
         request.endpoint == 'download_page' and request.method == 'POST'
     ):
         action, limit = 'lookup', app.config['LOOKUP_RATE_LIMIT']
@@ -451,24 +482,9 @@ def limit_requests():
         window = app.config['MCP_RATE_WINDOW']
     else:
         return
-    address = client_address()
-    now = time.time()
-    db = get_db()
     # ponytail: per-IP fixed windows allow boundary bursts/shared-IP contention; use a gateway limiter at scale.
-    with transaction(db):
-        # Per-action prune keeps stricter MCP windows exact; the global prune retires idle
-        # actions but never the 24 h MCP byte-budget rows (they prune themselves).
-        query(db, 'DELETE FROM rate_limits WHERE started <= ? AND action = ?', (now - window, action))
-        query(db, '''DELETE FROM rate_limits
-                     WHERE started <= ? AND action <> 'mcp_bytes' ''',
-              (now - max(app.config['RATE_WINDOW_SECONDS'], app.config['MCP_RATE_WINDOW']),))
-        query(db, '''INSERT INTO rate_limits VALUES (?, ?, ?, 1)
-                      ON CONFLICT(ip, action) DO UPDATE SET hits = rate_limits.hits + 1''',
-                   (address, action, now))
-        row = query(db, 'SELECT hits, started FROM rate_limits WHERE ip = ? AND action = ?',
-                         (address, action)).fetchone()
-    if row['hits'] > limit:
-        retry = max(1, int(row['started'] + window - now) + 1)
+    retry = check_rate_limit(action, limit, window)
+    if retry is not None:
         if action.startswith('mcp'):
             return mcp_rpc_error(-32005, f'Rate limit exceeded. Try again in {retry} seconds.',
                                  mcp_rpc_id(payload), 429, {'Retry-After': str(retry)})
@@ -561,13 +577,37 @@ def share_details(row, page=False):
     return result
 
 
+def is_banned_extension(filename):
+    return Path(filename or '').suffix.lower() in banned_exts
+
+
+SHARE_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+SHARE_CODE_LENGTH = 8
+SHARE_CODE_SPACE = len(SHARE_CODE_ALPHABET) ** SHARE_CODE_LENGTH
+
+
+def encode_share_code(value):
+    base = len(SHARE_CODE_ALPHABET)
+    chars = []
+    n = int(value) % SHARE_CODE_SPACE
+    for _ in range(SHARE_CODE_LENGTH):
+        chars.append(SHARE_CODE_ALPHABET[n % base])
+        n //= base
+    return ''.join(reversed(chars))
+
+
+def generate_share_code():
+    """Generate a cryptographically secure 8-char unambiguous code (~40 bits entropy)."""
+    return encode_share_code(secrets.randbelow(SHARE_CODE_SPACE))
+
+
 def save_share(kind, name, size, expires, content=None, url=None, provider=None,
-               custom_key=None, salt=None, iv=None, is_encrypted=False):
+               custom_key=None, salt=None, iv=None, is_encrypted=False, burn_after_download=False):
     db = get_db()
     cleanup_expired(db)
     with transaction(db):
         for _ in range(100):
-            key = custom_key if custom_key else f'{secrets.randbelow(100_000):05d}'
+            key = custom_key if custom_key else generate_share_code()
             inserted = query(db, '''INSERT INTO shares (key, type, name, content, url, size, expires, provider,
                                                         salt, iv, is_encrypted)
                                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -580,9 +620,19 @@ def save_share(kind, name, size, expires, content=None, url=None, provider=None,
                 return None
         else:
             raise ValueError('No share code available. Try again later.')
+    burn_flag = bool(burn_after_download)
+    if not burn_flag:
+        try:
+            burn_flag = request.form.get('burnAfterDownload') == '1'
+        except RuntimeError:
+            burn_flag = False
+    if burn_flag:
+        mark_burn_after_download(db, key)
     row = query(db, 'SELECT * FROM shares WHERE key = ?', (key,)).fetchone()
     details = share_details(row)
     details.pop('content')
+    if burn_flag:
+        details['burn_after_download'] = True
     return details
 
 
@@ -655,12 +705,18 @@ def upload():
     if custom_key and not re.fullmatch(r'[A-Za-z0-9]{3,20}', custom_key):
         return error_response('Custom code must be 3-20 letters or numbers.', 400)
     is_encrypted = request.form.get('isEncrypted') == '1'
+    burn_after_download = request.form.get('burnAfterDownload') == '1'
     salt = request.form.get('salt') or None
     iv_val = request.form.get('iv') or None
     if is_encrypted and (not salt or not iv_val):
         return error_response('Encryption parameters missing.', 400)
     if mode not in {'file', 'text'} or expiry not in expire_seconds:
         return error_response('Choose a valid share mode and expiration.', 400)
+    if mode == 'file' and is_encrypted and burn_after_download:
+        return error_response(
+            'Burn after download cannot be combined with password protection for files or folders.',
+            400,
+        )
     if mode == 'text':
         text = request.form.get('text', '').replace('\r\n', '\n').strip()
         if '\x00' in text:
@@ -805,6 +861,12 @@ def upload_folder():
     # the ciphertext plus a GCM-authenticated manifest of names/sizes/IVs. The
     # server can verify structure but never the password, so params are strict.
     is_encrypted = request.form.get('isEncrypted') == '1'
+    burn_after_download = request.form.get('burnAfterDownload') == '1'
+    if is_encrypted and burn_after_download:
+        return error_response(
+            'Burn after download cannot be combined with password protection for files or folders.',
+            400,
+        )
     salt = request.form.get('salt') or None
     iv_val = request.form.get('iv') or None
     manifest = request.form.get('manifest') or None
@@ -978,8 +1040,14 @@ def upload_litterbox():
     expire = data.get('expire', '1h')
     custom_key = (data.get('customKey') or '').strip() or None
     is_encrypted = data.get('isEncrypted') is True or data.get('isEncrypted') == '1'
+    burn_after_download = data.get('burnAfterDownload') in (True, '1', 1)
     salt = data.get('salt') or None
     iv_val = data.get('iv') or None
+    if is_encrypted and burn_after_download:
+        return error_response(
+            'Burn after download cannot be combined with password protection for files or folders.',
+            400,
+        )
     if custom_key and not re.fullmatch(r'[A-Za-z0-9]{3,20}', custom_key):
         return error_response('Custom code must be 3-20 letters or numbers.', 400)
     if expire not in expire_seconds:
@@ -993,7 +1061,8 @@ def upload_litterbox():
     try:
         shared = save_share('file', name, int(size), time.time() + expire_seconds[expire],
                             url=url, provider='litterbox', custom_key=custom_key,
-                            salt=salt, iv=iv_val, is_encrypted=is_encrypted)
+                            salt=salt, iv=iv_val, is_encrypted=is_encrypted,
+                            burn_after_download=burn_after_download)
         if shared is None:
             return error_response('That custom code is already taken.', 409)
     except ValueError as exc:
@@ -1033,46 +1102,190 @@ def _preview_category(filename):
     return None
 
 
-@app.route('/api/preview/<key>')
-def preview_file(key):
-    if not re.fullmatch(r'[A-Za-z0-9]{3,20}', key):
-        return error_response('Invalid code.', 404)
-    db = get_db()
+class ShareAccessError(Exception):
+    """Raised by resolve_share_access() when a share cannot be accessed."""
+
+    def __init__(self, message, status, *, headers=None, burn_pending_row=None):
+        super().__init__(message)
+        self.message = message
+        self.status = status
+        self.headers = headers or {}
+        self.burn_pending_row = burn_pending_row
+
+
+def find_share_by_key(db, key):
+    """Look up a share by exact key first (preserving legacy & mixed-case custom codes),
+    falling back to uppercase so generated uppercase codes also work when typed in lowercase."""
     row = query(db, 'SELECT * FROM shares WHERE key = ?', (key,)).fetchone()
-    if row is None or row['type'] != 'file':
-        return error_response('Not a file share.', 404)
+    if row is None and key != key.upper():
+        row = query(db, 'SELECT * FROM shares WHERE key = ?', (key.upper(),)).fetchone()
+    return row
+
+
+def resolve_share_access(db, key, *, mode='content', expected_type=None,
+                         consume_burn=False, defer_blob_delete=False):
+    """Single centralized gatekeeper for every route and helper returning share data.
+
+    Modes:
+    - 'metadata': Read-only metadata/QR/share-page lookup (never leaks content for burn shares).
+    - 'preview':  Public preview route (GET /api/preview/<key>); refuses burn shares.
+    - 'content':  Returns share content (download, burn, bulk-download, folder routes, MCP).
+                  Refuses burn shares on non-consuming / GET access with 409 + X-Burn-Confirm;
+                  when consume_burn=True, atomically claims the burn share once.
+
+    Returns (row, is_burned, cleanup_fn).
+    """
+    if not isinstance(key, str) or not re.fullmatch(r'[A-Za-z0-9]{3,20}', key):
+        raise ShareAccessError('Invalid or expired code. Enter a valid code below.', 404)
+    row = find_share_by_key(db, key)
+    if row is None:
+        raise ShareAccessError('Invalid or expired code. Check the code or ask for a new share.', 404)
+    if expected_type is not None and row['type'] != expected_type:
+        label = 'Not a file share.' if expected_type == 'file' else f'Invalid {expected_type} share.'
+        raise ShareAccessError(label, 404)
     if row['expires'] <= time.time():
         cleanup_expired(db)
-        return error_response('Expired.', 410)
-    if 'is_encrypted' in row.keys() and row['is_encrypted']:
-        return error_response('Encrypted shares preview after unlocking.', 400)
-    category = _preview_category(row['name'] or '')
-    if not category:
-        return error_response('No preview available for this file type.', 400)
+        raise ShareAccessError('This share has expired. Ask the sender to upload it again.', 410)
+
+    canonical_key = row['key']
+    burned = is_burn_after_download(db, canonical_key)
+
+    def _noop():
+        return None
+
+    if not burned:
+        return row, False, _noop
+
+    if mode == 'metadata':
+        return row, True, _noop
+
+    confirm_headers = {'X-Burn-Confirm': url_for('download_direct', key=canonical_key)}
+    if mode == 'preview':
+        raise ShareAccessError(
+            'One-time burn shares cannot be previewed. Open the share page to reveal or download.',
+            409,
+            headers=confirm_headers,
+            burn_pending_row=row,
+        )
+
+    if mode == 'content':
+        # Never allow GET requests or non-consuming routes to read burn share content.
+        if not consume_burn or (request and request.method == 'GET'):
+            raise ShareAccessError(
+                'One-time burn share requires explicit POST confirmation.',
+                409,
+                headers=confirm_headers,
+                burn_pending_row=row,
+            )
+        if not consume_burn_share(db, row, delete_blob=not defer_blob_delete):
+            raise ShareAccessError('This one-time share has already been opened and burned.', 410)
+
+        blob_urls = []
+        if defer_blob_delete:
+            if row['type'] == 'file' and row['provider'] == 'vercel' and row['url']:
+                blob_urls = [row['url']]
+            elif row['type'] == 'folder':
+                try:
+                    blob_urls = [
+                        f['url'] for f in folder_file_entries(row)
+                        if f.get('provider', 'vercel') == 'vercel' and f.get('url')
+                    ]
+                except ValueError:
+                    blob_urls = []
+
+        cleaned = False
+
+        def _cleanup_burned_blobs():
+            nonlocal cleaned
+            if cleaned or not blob_urls:
+                return
+            cleaned = True
+            try:
+                delete_blobs(blob_urls)
+            except Exception:
+                logger.warning('Burn-after-download blob cleanup deferred')
+
+        return row, True, _cleanup_burned_blobs
+
+    raise ValueError(f'Unknown share access mode: {mode!r}')
+
+
+def _open_file_upstream(row):
+    """Open a streaming upstream response for a file share row, or return (error_msg, status)."""
     url = row['url']
     if row['provider'] == 'litterbox':
         if not re.fullmatch(LITTERBOX_URL_RE, url or ''):
-            return error_response('Invalid storage link.', 502)
+            return None, ('Invalid storage link.', 502)
         try:
             upstream = requests.get(url, headers={'User-Agent': LITTERBOX_REQUEST_UA},
                                     stream=True, timeout=(10, 60), allow_redirects=False)
             if upstream.status_code != 200:
                 upstream.close()
-                return error_response('Storage unavailable.', 502)
+                return None, ('Storage unavailable.', 502)
+            return upstream, None
         except requests.RequestException:
-            return error_response('Storage unavailable.', 502)
-    elif row['provider'] == 'vercel':
+            return None, ('Storage unavailable.', 502)
+    if row['provider'] == 'vercel':
         try:
             upstream = requests.get(checked_blob_url(url),
                                     headers={'Authorization': blob_headers()['Authorization'], 'Accept-Encoding': 'identity'},
                                     stream=True, timeout=(10, 60), allow_redirects=False)
             if upstream.status_code != 200:
                 upstream.close()
-                return error_response('Storage unavailable.', 502)
+                return None, ('Storage unavailable.', 502)
+            return upstream, None
         except (requests.RequestException, ValueError):
-            return error_response('Storage unavailable.', 502)
-    else:
-        return error_response('Unknown storage provider.', 502)
+            return None, ('Storage unavailable.', 502)
+    return None, ('Unknown storage provider.', 502)
+
+
+def _read_file_inline_text(row):
+    """Internal-only helper for MCP inline text reading (not reachable by any public route).
+
+    Returns decoded full text for small (<= 100 KB) unencrypted code/text files,
+    or None if binary, encrypted, unreadable, or truncated.
+    """
+    if row['type'] != 'file':
+        return None
+    if 'is_encrypted' in row.keys() and row['is_encrypted']:
+        return None
+    if (row['size'] or 0) > 100_000:
+        return None
+    if _preview_category(row['name'] or '') != 'code':
+        return None
+    upstream, err = _open_file_upstream(row)
+    if err is not None:
+        return None
+    text = b''
+    try:
+        for chunk in upstream.iter_content(chunk_size=8192):
+            text += chunk
+            if len(text) > 100_000:
+                return None
+    finally:
+        upstream.close()
+    try:
+        return text.decode('utf-8', errors='replace')
+    except Exception:
+        return text.decode('latin-1', errors='replace')
+
+
+@app.route('/api/preview/<key>')
+def preview_file(key):
+    db = get_db()
+    try:
+        row, _, _ = resolve_share_access(db, key, mode='preview', expected_type='file')
+    except ShareAccessError as exc:
+        body, status = error_response(exc.message, exc.status)
+        return body, status, exc.headers
+    if 'is_encrypted' in row.keys() and row['is_encrypted']:
+        return error_response('Encrypted shares preview after unlocking.', 400)
+    category = _preview_category(row['name'] or '')
+    if not category:
+        return error_response('No preview available for this file type.', 400)
+    upstream, err = _open_file_upstream(row)
+    if err is not None:
+        return error_response(err[0], err[1])
     if category == 'code':
         content = upstream.iter_content(chunk_size=8192)
         text = b''
@@ -1087,28 +1300,76 @@ def preview_file(key):
             decoded = text.decode('latin-1', errors='replace')
         return jsonify(content=decoded, name=row['name'], truncated=len(text) > 100_000)
     content_type = upstream.headers.get('Content-Type', 'application/octet-stream')
-    if 'text/plain' not in content_type and 'application/octet-stream' not in content_type:
-        pass
     response = Response(upstream.iter_content(chunk_size=64 * 1024), content_type=content_type)
     response.headers['Content-Length'] = str(row['size'])
     response.call_on_close(upstream.close)
     return response
 
 
+def _burn_pending_share_dict(row):
+    canonical_key = row['key']
+    return {
+        'key': canonical_key, 'name': row['name'], 'type': row['type'],
+        'size': row['size'], 'expires': datetime.fromtimestamp(row['expires'], timezone.utc).isoformat(),
+        'storageProvider': row['provider'] if row['type'] == 'file' else None,
+        'page_url': url_for('download_details', key=canonical_key, _external=True),
+        'link': url_for('download_direct', key=canonical_key, _external=True),
+        'is_encrypted': bool(row['is_encrypted'] if 'is_encrypted' in row.keys() else 0),
+        'burn_after_download': True, 'burn_pending': True,
+    }
+
+
 @app.route('/qr/<key>', endpoint='share_qr')
 @app.route('/share/<key>', endpoint='download_details')
-@app.route('/download/<key>', endpoint='download_direct')
+@app.route('/download/<key>', methods=['GET', 'POST'], endpoint='download_direct')
+@app.route('/burn/<key>', methods=['POST'], endpoint='burn_consume')
 def download_share(key):
-    if not re.fullmatch(r'[A-Za-z0-9]{3,20}', key):
-        return error_response('Invalid or expired code. Enter a valid code below.', 404)
     db = get_db()
-    row = query(db, 'SELECT * FROM shares WHERE key = ?', (key,)).fetchone()
-    if row is None:
-        return error_response('Invalid or expired code. Check the code or ask for a new share.', 404)
-    if row['expires'] <= time.time():
-        cleanup_expired(db)
-        return error_response('This share has expired. Ask the sender to upload it again.', 410)
-    if request.endpoint == 'download_direct' and row['type'] == 'file':
+    if request.endpoint in ('share_qr', 'download_details'):
+        try:
+            row, burned, _ = resolve_share_access(db, key, mode='metadata')
+        except ShareAccessError as exc:
+            return error_response(exc.message, exc.status)
+        canonical_key = row['key']
+        if request.endpoint == 'share_qr':
+            image = _get_qrcode().make(url_for('download_details', key=canonical_key, _external=True),
+                                       image_factory=_get_svg_path_image())
+            output = BytesIO()
+            image.save(output)
+            return Response(output.getvalue(), mimetype='image/svg+xml')
+        if burned:
+            return render_template('download.html', share=_burn_pending_share_dict(row))
+        try:
+            share = share_details(row, page=True)
+        except ValueError:
+            return error_response('Folder data is corrupt.', 500)
+        return render_template('download.html', share=share)
+
+    # Content-serving endpoints: /download/<key> (GET/POST) and /burn/<key> (POST).
+    try:
+        row, burned, cleanup_burned = resolve_share_access(
+            db, key, mode='content',
+            consume_burn=(request.method == 'POST'),
+            defer_blob_delete=True,
+        )
+    except ShareAccessError as exc:
+        if exc.burn_pending_row is not None and exc.status == 409:
+            resp = app.make_response(render_template(
+                'download.html',
+                share=_burn_pending_share_dict(exc.burn_pending_row),
+            ))
+            resp.status_code = 409
+            for h_name, h_val in exc.headers.items():
+                resp.headers[h_name] = h_val
+            return resp
+        return error_response(exc.message, exc.status)
+
+    is_direct_file = (
+        request.endpoint == 'download_direct'
+        or (request.endpoint == 'burn_consume' and row['type'] == 'file')
+    ) and row['type'] == 'file'
+
+    if is_direct_file:
         if row['provider'] == 'litterbox':
             if not re.fullmatch(LITTERBOX_URL_RE, row['url'] or ''):
                 return error_response('This file has an invalid storage link. Ask the sender to share it again.', 502)
@@ -1120,25 +1381,73 @@ def download_share(key):
                                     headers={'Authorization': blob_headers()['Authorization'], 'Accept-Encoding': 'identity'},
                                     stream=True, timeout=(10, 60), allow_redirects=False)
         except (requests.RequestException, ValueError):
+            cleanup_burned()
             return error_response('File storage is temporarily unavailable. Please try again.', 502)
         if upstream.status_code != 200:
             upstream.close()
+            cleanup_burned()
             return error_response('This file is unavailable from storage. Ask the sender to share it again.', 502)
         response = Response(upstream.iter_content(chunk_size=64 * 1024), content_type='application/octet-stream')
         response.headers.set('Content-Disposition', 'attachment', filename=secure_filename(row['name']) or 'download')
         response.headers['Content-Length'] = str(row['size'])
-        response.call_on_close(upstream.close)
+
+        def _close_and_cleanup():
+            try:
+                upstream.close()
+            finally:
+                cleanup_burned()
+
+        response.call_on_close(_close_and_cleanup)
         return response
-    if request.endpoint == 'share_qr':
-        image = _get_qrcode().make(url_for('download_details', key=key, _external=True),
-                                   image_factory=_get_svg_path_image())
-        output = BytesIO()
-        image.save(output)
-        return Response(output.getvalue(), mimetype='image/svg+xml')
+
+    # One-time burn folder shares stream as a ZIP on explicit POST, then clean up blobs.
+    if burned and row['type'] == 'folder' and not (row['is_encrypted'] if 'is_encrypted' in row.keys() else 0):
+        try:
+            files = folder_file_entries(row)
+        except ValueError:
+            cleanup_burned()
+            return error_response('Folder data is corrupt.', 500)
+        zip_buf = BytesIO()
+        found = 0
+        total_bytes = 0
+        used_names = set()
+        with zipfile.ZipFile(zip_buf, 'w', zipfile.ZIP_DEFLATED) as zf:
+            for file_info in files:
+                try:
+                    url = validated_storage_url(file_info.get('url'), file_info.get('provider', 'vercel'))
+                    if file_info.get('provider') == 'litterbox':
+                        resp = requests.get(url, timeout=(10, 60))
+                    else:
+                        resp = requests.get(url,
+                                            headers={'Authorization': blob_headers()['Authorization'], 'Accept-Encoding': 'identity'},
+                                            timeout=(10, 60))
+                    if resp.status_code == 200:
+                        content = resp.content
+                        total_bytes += len(content)
+                        if total_bytes > MAX_ZIP_TOTAL_BYTES:
+                            continue
+                        zf.writestr(zip_entry_name(file_info.get('name'), used_names), content)
+                        found += 1
+                except (requests.RequestException, ValueError):
+                    continue
+        cleanup_burned()
+        if not found:
+            return error_response('No files could be downloaded.', 500)
+        zip_buf.seek(0)
+        response = Response(zip_buf.getvalue(), mimetype='application/zip')
+        response.headers.set('Content-Disposition', 'attachment',
+                             filename=safe_share_name(row['name'], fallback='folder') + '.zip')
+        return response
+
     try:
         share = share_details(row, page=True)
     except ValueError:
+        cleanup_burned()
         return error_response('Folder data is corrupt.', 500)
+    if burned:
+        cleanup_burned()
+        share['burn_after_download'] = True
+        share['burned_now'] = True
     return render_template('download.html', share=share)
 
 
@@ -1151,14 +1460,18 @@ def bulk_download():
     db = get_db()
     zip_buf = BytesIO()
     found = 0
+    burn_rejected = 0
     total_bytes = 0
     used_names = set()
     with zipfile.ZipFile(zip_buf, 'w', zipfile.ZIP_DEFLATED) as zf:
         for key in keys:
-            if not isinstance(key, str) or not re.fullmatch(r'[A-Za-z0-9]{3,20}', key):
-                continue
-            row = query(db, 'SELECT * FROM shares WHERE key = ?', (key,)).fetchone()
-            if not row or row['type'] != 'file' or row['expires'] <= time.time():
+            try:
+                row, _, _ = resolve_share_access(
+                    db, key, mode='content', expected_type='file', consume_burn=False,
+                )
+            except ShareAccessError as exc:
+                if exc.status == 409:
+                    burn_rejected += 1
                 continue
             try:
                 url = validated_storage_url(row['url'], row['provider'])
@@ -1185,6 +1498,8 @@ def bulk_download():
             except (requests.RequestException, ValueError):
                 continue
     if not found:
+        if burn_rejected:
+            return jsonify(error='One-time burn shares cannot be downloaded in bulk. Download each burn share individually.'), 409
         return jsonify(error='No valid files found for the provided codes.'), 404
     zip_buf.seek(0)
     return Response(zip_buf.getvalue(), mimetype='application/zip',
@@ -1208,15 +1523,14 @@ def folder_file_entries(row):
 @app.route('/download-folder/<key>/<int:index>')
 def download_folder_file(key, index):
     """Stream a single file from a folder share by index."""
-    if not re.fullmatch(r'[A-Za-z0-9]{3,20}', key):
-        return error_response('Invalid code.', 404)
     db = get_db()
-    row = query(db, 'SELECT * FROM shares WHERE key = ?', (key,)).fetchone()
-    if not row or row['type'] != 'folder':
-        return error_response('Invalid folder share.', 404)
-    if row['expires'] <= time.time():
-        cleanup_expired(db)
-        return error_response('This share has expired.', 410)
+    try:
+        row, _, _ = resolve_share_access(
+            db, key, mode='content', expected_type='folder', consume_burn=False,
+        )
+    except ShareAccessError as exc:
+        body, status = error_response(exc.message, exc.status)
+        return body, status, exc.headers
     try:
         files = folder_file_entries(row)
     except ValueError:
@@ -1262,15 +1576,14 @@ def download_folder_file(key, index):
 @app.route('/download-folder-zip/<key>')
 def download_folder_zip(key):
     """Download all files in a folder share as a ZIP."""
-    if not re.fullmatch(r'[A-Za-z0-9]{3,20}', key):
-        return error_response('Invalid code.', 404)
     db = get_db()
-    row = query(db, 'SELECT * FROM shares WHERE key = ?', (key,)).fetchone()
-    if not row or row['type'] != 'folder':
-        return error_response('Invalid folder share.', 404)
-    if row['expires'] <= time.time():
-        cleanup_expired(db)
-        return error_response('This share has expired.', 410)
+    try:
+        row, _, _ = resolve_share_access(
+            db, key, mode='content', expected_type='folder', consume_burn=False,
+        )
+    except ShareAccessError as exc:
+        body, status = error_response(exc.message, exc.status)
+        return body, status, exc.headers
     if row['is_encrypted'] if 'is_encrypted' in row.keys() else 0:
         # The server cannot decrypt: the recipient unlocks on the share page and
         # the browser builds the archive from decrypted bytes.
@@ -1320,15 +1633,14 @@ def download_folder_cipher(key):
     of one request per file. Frames are raw ciphertext; only the password holder
     can decrypt them, and the manifest binding names/IVs stays authenticated.
     """
-    if not re.fullmatch(r'[A-Za-z0-9]{3,20}', key):
-        return error_response('Invalid code.', 404)
     db = get_db()
-    row = query(db, 'SELECT * FROM shares WHERE key = ?', (key,)).fetchone()
-    if not row or row['type'] != 'folder':
-        return error_response('Invalid folder share.', 404)
-    if row['expires'] <= time.time():
-        cleanup_expired(db)
-        return error_response('This share has expired.', 410)
+    try:
+        row, _, _ = resolve_share_access(
+            db, key, mode='content', expected_type='folder', consume_burn=False,
+        )
+    except ShareAccessError as exc:
+        body, status = error_response(exc.message, exc.status)
+        return body, status, exc.headers
     if not (row['is_encrypted'] if 'is_encrypted' in row.keys() else 0):
         return error_response('This share is not password-protected. Use Download All as ZIP.', 400)
     try:
@@ -1502,8 +1814,15 @@ def database_error(exc):
     return error_response('Share storage is temporarily unavailable. Please try again later.', 503)
 
 
-# MCP blueprint imported last: mcp.py imports flask_app at its own end, so the
-# circular reference resolves here once every flask_app name it needs exists.
+# MCP & Feature blueprints imported last so circular imports resolve cleanly.
 from mcp import LOOKUP_TOOLS, mcp_bp, mcp_rpc_error, mcp_rpc_id, mcp_request_payload  # noqa: E402
+from features import (  # noqa: E402
+    consume_burn_share,
+    ensure_feature_tables,
+    features_bp,
+    is_burn_after_download,
+    mark_burn_after_download,
+)
 
 app.register_blueprint(mcp_bp)
+app.register_blueprint(features_bp)
