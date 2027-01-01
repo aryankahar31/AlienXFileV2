@@ -1,7 +1,15 @@
 <header class="site-header{% if transparent_nav %} site-header--transparent{% endif %}">
     <div class="site-header-inner">
         <a href="/" class="brand-mark" aria-label="AlienXFile Home">
-            <span class="brand-emblem" aria-hidden="true">X</span>
+            <span class="brand-emblem" aria-hidden="true">
+                <svg class="brand-emblem-svg" viewBox="0 0 64 64" fill="none" width="26" height="26">
+                    <rect class="brand-frame" x="3" y="3" width="58" height="58" rx="14" stroke="currentColor" stroke-opacity="0.28" stroke-width="3"/>
+                    <path class="brand-stroke-a" d="M18 18 L28 28 M36 36 L46 46" stroke="currentColor" stroke-width="5.2" stroke-linecap="round"/>
+                    <path class="brand-stroke-b" d="M46 18 L18 46" stroke="currentColor" stroke-width="5.2" stroke-linecap="round"/>
+                    <path class="brand-arrow" d="M39 18 H46 V25" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+                    <circle class="brand-core" cx="32" cy="32" r="3.2" fill="var(--bg-canvas)" stroke="currentColor" stroke-width="2.2"/>
+                </svg>
+            </span>
             <span>AlienXFile</span>
         </a>
 

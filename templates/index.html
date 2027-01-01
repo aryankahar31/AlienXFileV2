@@ -25,6 +25,8 @@
     </script>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/favicon-upload.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/my-history.js') }}"></script>
     <script src="{{ url_for('static', filename='upload.js') }}?v=9" defer></script>
     <script src="{{ url_for('static', filename='js/motion.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/portal-bridge.js') }}" defer></script>
@@ -164,6 +166,8 @@
                     <div class="history-list" id="historyList"></div>
                     <button type="button" class="history-clear-btn" id="historyClear" hidden>Clear Local History</button>
                 </div>
+
+                <div class="history-section" id="mySpacesHistory" hidden></div>
             </div>
 
             <form action="/download" method="post" class="home-receive-bar" aria-label="Receive by code">

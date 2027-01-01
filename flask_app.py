@@ -135,8 +135,11 @@ app.config.update(
     # ~18 files and returned a misleading 413 "code is too long".
     MAX_FORM_PARTS=60,
     MAX_TEXT_LENGTH=100_000,
-    UPLOAD_RATE_LIMIT=30,
+    UPLOAD_RATE_LIMIT=int(os.environ.get('UPLOAD_RATE_LIMIT', 120)),
     LOOKUP_RATE_LIMIT=30,
+    # Dedicated bucket for Request Files submissions so a class of 60+ behind
+    # one college/office NAT IP can submit multiple files without hitting 429.
+    REQUEST_SUBMIT_RATE_LIMIT=int(os.environ.get('REQUEST_SUBMIT_RATE_LIMIT', 250)),
     # Valid Live Room polling gets a dedicated bucket sized for several users
     # behind a shared college/office NAT IP (3000 polls / 10 min = 5 req/s).
     ROOM_POLL_RATE_LIMIT=int(os.environ.get('ROOM_POLL_RATE_LIMIT', 3000)),
@@ -442,10 +445,12 @@ def check_rate_limit(action, limit, window):
 @app.before_request
 def limit_requests():
     payload = None
-    if request.endpoint in {'upload', 'upload_folder', 'upload_litterbox',
-                            'features.api_room_create', 'features.api_room_upload',
-                            'features.api_request_create',
-                            'features.api_request_submit', 'features.share_target'} or (
+    if request.endpoint in {'features.api_request_upload', 'features.api_request_submit'}:
+        action, limit = 'request_submit', app.config['REQUEST_SUBMIT_RATE_LIMIT']
+        window = app.config['RATE_WINDOW_SECONDS']
+    elif request.endpoint in {'upload', 'upload_folder', 'upload_litterbox',
+                              'features.api_room_create', 'features.api_room_upload',
+                              'features.api_request_create', 'features.share_target'} or (
         request.endpoint == 'features.api_room_items' and request.method == 'POST'
     ):
         action, limit = 'upload', app.config['UPLOAD_RATE_LIMIT']

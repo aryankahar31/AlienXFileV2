@@ -211,7 +211,10 @@ def api_room_create():
             (code, now, expires),
         )
     room_url = url_for('features.live_room_page', room_code=code, _external=True)
-    return jsonify(code=code, url=room_url)
+    return jsonify(
+        code=code, url=room_url,
+        expires=datetime.fromtimestamp(expires, timezone.utc).isoformat(),
+    )
 
 
 @features_bp.route('/api/room/<room_code>/upload', methods=['POST'])
@@ -405,6 +408,8 @@ def api_room_items(room_code):
         'SELECT * FROM room_items WHERE room_code = ? AND expires > ? ORDER BY created_at DESC LIMIT 50',
         (room_code, now),
     ).fetchall()
+    room_row = flask_app.query(db, 'SELECT expires FROM rooms WHERE code = ?', (room_code,)).fetchone()
+    room_expires_ts = room_row['expires'] if room_row else (max((r['expires'] for r in rows), default=now + 3600))
     items = []
     for r in rows:
         sk = r['share_key']
@@ -419,7 +424,69 @@ def api_room_items(room_code):
             'download_url': url_for('download_direct', key=sk, _external=True) if sk else None,
             'created_at': datetime.fromtimestamp(r['created_at'], timezone.utc).isoformat(),
         })
-    return jsonify(room=room_code, items=items)
+    return jsonify(
+        room=room_code,
+        expires=datetime.fromtimestamp(room_expires_ts, timezone.utc).isoformat(),
+        items=items,
+    )
+
+
+def _delete_share_record_best_effort(db, share_key):
+    import flask_app
+    if not share_key:
+        return
+    sr = flask_app.query(db, 'SELECT key, type, provider, url FROM shares WHERE key = ?', (share_key,)).fetchone()
+    if not sr:
+        return
+    with flask_app.transaction(db):
+        flask_app.query(db, 'DELETE FROM burn_shares WHERE key = ?', (sr['key'],))
+        flask_app.query(db, 'DELETE FROM shares WHERE key = ?', (sr['key'],))
+    if sr['type'] == 'file' and sr['provider'] == 'vercel' and sr['url']:
+        try:
+            flask_app.delete_blobs([sr['url']])
+        except Exception:
+            flask_app.logger.warning('Best-effort blob cleanup deferred')
+
+
+@features_bp.route('/api/room/<room_code>/items/<item_id>', methods=['DELETE'])
+def api_room_delete_item(room_code, item_id):
+    import flask_app
+    room_code = (room_code or '').strip().upper()
+    if not ROOM_CODE_RE.fullmatch(room_code) or not re.fullmatch(r'[A-Za-z0-9]{4,32}', item_id or ''):
+        return jsonify(error='Invalid room or item identifier.'), 400
+    db = flask_app.get_db()
+    ensure_feature_tables(db)
+    now = time.time()
+    if not _room_exists(db, room_code, now):
+        return jsonify(error='Room not found or expired.'), 404
+    row = flask_app.query(
+        db, 'SELECT id, share_key FROM room_items WHERE id = ? AND room_code = ?', (item_id, room_code),
+    ).fetchone()
+    if row is None:
+        return jsonify(error='Item not found.'), 404
+    with flask_app.transaction(db):
+        flask_app.query(db, 'DELETE FROM room_items WHERE id = ? AND room_code = ?', (item_id, room_code))
+    _delete_share_record_best_effort(db, row['share_key'])
+    return jsonify(ok=True, deleted=item_id)
+
+
+@features_bp.route('/api/room/<room_code>/clear', methods=['POST'])
+def api_room_clear(room_code):
+    import flask_app
+    room_code = (room_code or '').strip().upper()
+    if not ROOM_CODE_RE.fullmatch(room_code):
+        return jsonify(error='Invalid room code.'), 400
+    db = flask_app.get_db()
+    ensure_feature_tables(db)
+    now = time.time()
+    if not _room_exists(db, room_code, now):
+        return jsonify(error='Room not found or expired.'), 404
+    rows = flask_app.query(db, 'SELECT share_key FROM room_items WHERE room_code = ?', (room_code,)).fetchall()
+    with flask_app.transaction(db):
+        flask_app.query(db, 'DELETE FROM room_items WHERE room_code = ?', (room_code,))
+    for r in rows:
+        _delete_share_record_best_effort(db, r['share_key'])
+    return jsonify(ok=True, cleared=len(rows))
 
 
 @features_bp.route('/qr/room/<room_code>')
@@ -478,6 +545,33 @@ def api_request_create():
     ), 201
 
 
+def _find_request_row(db, req_code):
+    import flask_app
+    row = flask_app.query(db, 'SELECT * FROM file_requests WHERE code = ?', (req_code,)).fetchone()
+    if row is None and req_code != req_code.upper():
+        row = flask_app.query(db, 'SELECT * FROM file_requests WHERE code = ?', (req_code.upper(),)).fetchone()
+    return row
+
+
+def _require_request_manager(db, req_code):
+    """Verify the request exists and the caller presented its private manage token."""
+    if not REQ_CODE_RE.fullmatch(req_code or ''):
+        return None, (jsonify(error='Invalid file request.'), 404)
+    row = _find_request_row(db, req_code)
+    if row is None:
+        return None, (jsonify(error='File request not found.'), 404)
+    data = request.get_json(silent=True) or {}
+    token = (
+        request.headers.get('X-Manage-Token')
+        or request.args.get('manage')
+        or (data.get('manage_token') if isinstance(data, dict) else '')
+        or ''
+    ).strip()
+    if not token or not hmac.compare_digest(token, row['manage_token']):
+        return None, (jsonify(error='Valid collector manage token is required.'), 403)
+    return row, None
+
+
 @features_bp.route('/r/<req_code>')
 def request_drop_page(req_code):
     import flask_app
@@ -485,16 +579,15 @@ def request_drop_page(req_code):
         return flask_app.error_response('Invalid file request link.', 404)
     db = flask_app.get_db()
     ensure_feature_tables(db)
-    row = flask_app.query(db, 'SELECT * FROM file_requests WHERE code = ?', (req_code,)).fetchone()
-    if row is None and req_code != req_code.upper():
-        row = flask_app.query(db, 'SELECT * FROM file_requests WHERE code = ?', (req_code.upper(),)).fetchone()
+    row = _find_request_row(db, req_code)
     if row is None:
         return flask_app.error_response('File request not found.', 404)
     req_code = row['code']
-    if row['expires'] <= time.time():
-        return flask_app.error_response('This file request has expired.', 410)
     token = (request.args.get('manage') or '').strip()
     is_manager = bool(token and hmac.compare_digest(token, row['manage_token']))
+    is_closed = row['expires'] <= time.time()
+    if is_closed and not is_manager:
+        return flask_app.error_response('This file request has expired or been closed.', 410)
     submissions = []
     if is_manager:
         sub_rows = flask_app.query(
@@ -518,8 +611,231 @@ def request_drop_page(req_code):
         'title': row['title'],
         'description': row['description'],
         'expires': datetime.fromtimestamp(row['expires'], timezone.utc).isoformat(),
+        'is_closed': is_closed,
     }
-    return render_template('request_drop.html', req=req_data, is_manager=is_manager, submissions=submissions)
+    return render_template(
+        'request_drop.html', req=req_data, is_manager=is_manager,
+        manage_token=token if is_manager else '', submissions=submissions,
+    )
+
+
+@features_bp.route('/api/request/<req_code>/upload', methods=['POST'])
+def api_request_upload(req_code):
+    """Direct file submission into a Request Files link (dedicated college-NAT rate bucket)."""
+    import flask_app
+    from werkzeug.utils import secure_filename
+    if not REQ_CODE_RE.fullmatch(req_code or ''):
+        return jsonify(error='Invalid file request.'), 404
+    db = flask_app.get_db()
+    ensure_feature_tables(db)
+    row = _find_request_row(db, req_code)
+    if row is None:
+        return jsonify(error='File request not found.'), 404
+    req_code = row['code']
+    now = time.time()
+    if row['expires'] <= now:
+        return jsonify(error='This file request has expired or been closed.'), 410
+    file = request.files.get('file')
+    if not file or not file.filename:
+        return jsonify(error='Select a file to submit.'), 400
+    filename = secure_filename(file.filename or '')
+    if not filename or len(filename) > 255:
+        return jsonify(error='Invalid filename.'), 400
+    if flask_app.is_banned_extension(filename):
+        return jsonify(error='This file type is not allowed.'), 400
+    file.stream.seek(0, 2)
+    size = file.stream.tell()
+    file.stream.seek(0)
+    if size > REQUEST_MAX_FILE_BYTES:
+        return jsonify(error='File exceeds the 100 MB per-submission limit.'), 413
+    stats = flask_app.query(
+        db, 'SELECT COUNT(*) AS cnt, COALESCE(SUM(size), 0) AS total FROM request_submissions WHERE request_code = ?',
+        (req_code,),
+    ).fetchone()
+    if int(stats['cnt']) >= REQUEST_MAX_SUBMISSIONS:
+        return jsonify(error=f'Submission limit ({REQUEST_MAX_SUBMISSIONS}) reached for this request.'), 429
+    if int(stats['total']) + size > REQUEST_MAX_TOTAL_BYTES:
+        return jsonify(error='Total storage limit (1 GB) reached for this request.'), 413
+    if not flask_app.app.config.get('BLOB_READ_WRITE_TOKEN'):
+        return jsonify(error='File storage is temporarily unavailable.'), 503
+
+    sender_name = (request.form.get('sender_name') or 'Anonymous').strip()[:60] or 'Anonymous'
+    share_expires = max(row['expires'], now + 86400)
+    stored_blob = None
+    try:
+        with flask_app.requests.put(
+            flask_app.BLOB_API + '/',
+            params={'pathname': f'shares/{secrets.token_hex(16)}/{filename}'},
+            data=file.stream if size else b'',
+            headers={
+                **flask_app.blob_headers(),
+                'Content-Length': str(size),
+                'Content-Type': 'application/octet-stream',
+                'x-content-type': 'application/octet-stream',
+                'x-vercel-blob-access': 'private',
+                'x-add-random-suffix': '0',
+                'x-allow-overwrite': '0',
+                'x-cache-control-max-age': '60',
+            },
+            timeout=(10, 180),
+            allow_redirects=False,
+        ) as response:
+            response.raise_for_status()
+            result = response.json()
+            if not 200 <= response.status_code < 300 or not isinstance(result, dict):
+                raise ValueError('Invalid private storage response.')
+            stored_blob = flask_app.checked_blob_url(result.get('url'))
+        details = flask_app.save_share('file', filename, size, share_expires, url=stored_blob, provider='vercel')
+        sub_id = secrets.token_hex(8)
+        with flask_app.transaction(db):
+            flask_app.query(
+                db,
+                '''INSERT INTO request_submissions (id, request_code, share_key, sender_name, filename, size, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)''',
+                (sub_id, req_code, details['key'], sender_name, filename, size, now),
+            )
+    except Exception:
+        if stored_blob:
+            try:
+                flask_app.delete_blobs([stored_blob])
+            except Exception:
+                flask_app.logger.warning('Request upload blob cleanup deferred')
+        return jsonify(error='Upload could not be completed. Please try again.'), 502
+
+    return jsonify(
+        ok=True, id=sub_id, filename=filename, size=size, sender_name=sender_name,
+        created_at=datetime.fromtimestamp(now, timezone.utc).isoformat(),
+    ), 201
+
+
+@features_bp.route('/api/request/<req_code>/manage', methods=['PATCH', 'POST'])
+def api_request_manage(req_code):
+    """Collector-only endpoint: edit title/description, extend expiry, or close link."""
+    import flask_app
+    db = flask_app.get_db()
+    ensure_feature_tables(db)
+    row, err = _require_request_manager(db, req_code)
+    if err is not None:
+        return err
+    req_code = row['code']
+    data = request.get_json(silent=True) or {}
+    now = time.time()
+    title = row['title']
+    description = row['description'] or ''
+    expires = row['expires']
+
+    if 'title' in data:
+        new_title = (data.get('title') or '').strip()[:120]
+        if not new_title:
+            return jsonify(error='Title cannot be empty.'), 400
+        title = new_title
+    if 'description' in data:
+        description = (data.get('description') or '').strip()[:400]
+    if data.get('close') is True:
+        expires = now - 1
+    elif data.get('extend'):
+        extend_map = {'24h': 86400, '72h': 259200, '168h': 604800}
+        add_sec = extend_map.get(str(data.get('extend')).strip())
+        if not add_sec:
+            return jsonify(error='Invalid extension duration.'), 400
+        expires = min(now + 30 * 86400, max(now, expires) + add_sec)
+
+    with flask_app.transaction(db):
+        flask_app.query(
+            db,
+            'UPDATE file_requests SET title = ?, description = ?, expires = ? WHERE code = ?',
+            (title, description, expires, req_code),
+        )
+    return jsonify(
+        ok=True, code=req_code, title=title, description=description,
+        is_closed=expires <= now,
+        expires=datetime.fromtimestamp(expires, timezone.utc).isoformat(),
+    )
+
+
+@features_bp.route('/api/request/<req_code>/submissions/<sub_id>', methods=['DELETE'])
+def api_request_delete_submission(req_code, sub_id):
+    """Collector-only endpoint: delete a single submission."""
+    import flask_app
+    if not re.fullmatch(r'[A-Za-z0-9]{4,32}', sub_id or ''):
+        return jsonify(error='Invalid submission id.'), 400
+    db = flask_app.get_db()
+    ensure_feature_tables(db)
+    row, err = _require_request_manager(db, req_code)
+    if err is not None:
+        return err
+    req_code = row['code']
+    sub = flask_app.query(
+        db, 'SELECT id, share_key FROM request_submissions WHERE id = ? AND request_code = ?',
+        (sub_id, req_code),
+    ).fetchone()
+    if sub is None:
+        return jsonify(error='Submission not found.'), 404
+    with flask_app.transaction(db):
+        flask_app.query(
+            db, 'DELETE FROM request_submissions WHERE id = ? AND request_code = ?', (sub_id, req_code),
+        )
+    _delete_share_record_best_effort(db, sub['share_key'])
+    return jsonify(ok=True, deleted=sub_id)
+
+
+@features_bp.route('/api/request/<req_code>/zip')
+def api_request_download_zip(req_code):
+    """Collector-only endpoint: download all submitted files as one ZIP archive."""
+    import flask_app
+    import zipfile
+    from io import BytesIO
+    db = flask_app.get_db()
+    ensure_feature_tables(db)
+    row, err = _require_request_manager(db, req_code)
+    if err is not None:
+        return err
+    req_code = row['code']
+    sub_rows = flask_app.query(
+        db, 'SELECT sender_name, filename, share_key FROM request_submissions WHERE request_code = ? ORDER BY created_at ASC',
+        (req_code,),
+    ).fetchall()
+    if not sub_rows:
+        return jsonify(error='No submissions to download.'), 404
+    zip_buf = BytesIO()
+    found = 0
+    total_bytes = 0
+    used_names = set()
+    with zipfile.ZipFile(zip_buf, 'w', zipfile.ZIP_DEFLATED) as zf:
+        for s in sub_rows:
+            sr = flask_app.query(db, 'SELECT * FROM shares WHERE key = ?', (s['share_key'],)).fetchone()
+            if not sr or sr['type'] != 'file':
+                continue
+            try:
+                url = flask_app.validated_storage_url(sr['url'], sr['provider'])
+                if sr['provider'] == 'litterbox':
+                    resp = flask_app.requests.get(url, timeout=(10, 60))
+                else:
+                    resp = flask_app.requests.get(
+                        url,
+                        headers={'Authorization': flask_app.blob_headers()['Authorization'], 'Accept-Encoding': 'identity'},
+                        timeout=(10, 60),
+                    )
+                if resp.status_code == 200:
+                    content = resp.content
+                    total_bytes += len(content)
+                    if total_bytes > flask_app.MAX_ZIP_TOTAL_BYTES:
+                        continue
+                    safe_sender = re.sub(r'[^A-Za-z0-9._-]+', '_', s['sender_name'] or 'Anonymous').strip('_')[:30] or 'Anonymous'
+                    entry = flask_app.zip_entry_name(f'{safe_sender}_{s["filename"]}', used_names)
+                    zf.writestr(entry, content)
+                    found += 1
+            except Exception:
+                continue
+    if not found:
+        return jsonify(error='No submission files could be downloaded.'), 502
+    zip_buf.seek(0)
+    resp = Response(zip_buf.getvalue(), mimetype='application/zip')
+    resp.headers.set(
+        'Content-Disposition', 'attachment',
+        filename=flask_app.safe_share_name(row['title'], fallback=f'request-{req_code}') + '.zip',
+    )
+    return resp
 
 
 @features_bp.route('/api/request/<req_code>/submit', methods=['POST'])
