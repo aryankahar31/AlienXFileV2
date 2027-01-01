@@ -125,6 +125,90 @@ class PagesTest(unittest.TestCase):
         self.assertNotIn('openai-apps-challenge', robots)
         self.assertNotIn('openai-apps-challenge', sitemap)
 
+    # ── crawler caching & startup regression tests ───────────────────────────
+
+    def test_robots_and_sitemap_allow_public_caching_while_other_routes_stay_no_store(self):
+        for ua in ('curl/8.5.0', 'Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)'):
+            for path in ('/robots.txt', '/sitemap.xml'):
+                with self.subTest(ua=ua, path=path):
+                    resp = self.client.get(path, headers={'User-Agent': ua})
+                    self.assertEqual(resp.status_code, 200)
+                    self.assertEqual(resp.headers.get('Cache-Control'), 'public, max-age=3600')
+                    self.assertNotIn('noindex', resp.headers.get('X-Robots-Tag', ''))
+                    self.assertEqual(resp.headers.get('X-Content-Type-Options'), 'nosniff')
+
+        # Dynamic, private, legal, and error routes must remain strictly no-store.
+        for path in ('/', '/privacy', '/terms', '/support', '/share/nonexistent',
+                     '/download/nonexistent', '/qr/nonexistent', '/api/preview/nonexistent'):
+            with self.subTest(path=path):
+                resp = self.client.get(path)
+                self.assertEqual(resp.headers.get('Cache-Control'), 'no-store')
+        for private_path in ('/share/nonexistent', '/download/nonexistent',
+                             '/qr/nonexistent', '/api/preview/nonexistent'):
+            with self.subTest(private_path=private_path):
+                resp = self.client.get(private_path)
+                self.assertIn('noindex', resp.headers.get('X-Robots-Tag', ''))
+
+    def test_route_specific_dependencies_are_not_imported_at_startup(self):
+        import subprocess
+        import sys
+        result = subprocess.run(
+            [sys.executable, '-c',
+             'import sys, flask_app; '
+             'assert "qrcode" not in sys.modules, "qrcode imported eagerly"; '
+             'assert "requests_toolbelt" not in sys.modules, "requests_toolbelt imported eagerly"'],
+            cwd=Path(__file__).resolve().parent,
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_gunicorn_on_starting_initializes_database_and_pg_fast_path(self):
+        import importlib.util
+        import tempfile
+        from unittest.mock import MagicMock
+        import flask_app
+
+        # 1) SQLite fresh & existing DB idempotency via gunicorn on_starting hook.
+        spec = importlib.util.spec_from_file_location(
+            'gunicorn_conf', Path(__file__).resolve().parent / 'gunicorn.conf.py'
+        )
+        conf = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(conf)
+        self.assertTrue(conf.preload_app)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, 'startup.db')
+            with patch.dict(app.config, DATABASE_URL='', DATABASE=db_path):
+                conf.on_starting(None)  # fresh DB
+                conf.on_starting(None)  # existing DB (idempotent)
+
+        # 2) PostgreSQL fast-path skips DDL when schema is already ready.
+        ready_conn = MagicMock(spec=flask_app.psycopg.Connection)
+        ready_conn.execute.side_effect = [
+            MagicMock(fetchone=MagicMock(return_value={
+                'has_shares': True, 'has_rate_limits': True,
+                'col_count': 4, 'provider_default': "'vercel'::text",
+            })),
+            MagicMock(fetchone=MagicMock(return_value=None)),
+        ]
+        with patch('flask_app.get_db', return_value=ready_conn):
+            flask_app.initialize_database()
+        ready_conn.transaction.assert_not_called()
+
+        # 3) PostgreSQL fresh DB triggers full idempotent DDL transaction.
+        fresh_conn = MagicMock(spec=flask_app.psycopg.Connection)
+        fresh_conn.execute.side_effect = [
+            MagicMock(fetchone=MagicMock(return_value={
+                'has_shares': False, 'has_rate_limits': False,
+                'col_count': 0, 'provider_default': None,
+            })),
+            MagicMock(), MagicMock(), MagicMock(), MagicMock(),
+            MagicMock(), MagicMock(), MagicMock(),
+        ]
+        with patch('flask_app.get_db', return_value=fresh_conn):
+            flask_app.initialize_database()
+        fresh_conn.transaction.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()
