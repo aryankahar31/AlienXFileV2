@@ -117,7 +117,7 @@ if mcp_daily_bytes_per_ip < 0 or mcp_global_daily_bytes < 0:
 mcp_daily_bytes_window = int(os.environ.get('MCP_DAILY_BYTES_WINDOW', 86_400))
 if mcp_daily_bytes_window < 60:
     raise ValueError('MCP_DAILY_BYTES_WINDOW must be at least 60 seconds.')
-support_email = os.environ.get('ALIENX_SUPPORT_EMAIL', '').strip()
+support_email = os.environ.get('ALIENX_SUPPORT_EMAIL', 'userroot3000@gmail.com').strip()
 if support_email and not re.fullmatch(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', support_email):
     logger.warning('ALIENX_SUPPORT_EMAIL is not a valid address; support pages will hide it.')
     support_email = ''
