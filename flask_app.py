@@ -136,6 +136,9 @@ app.config.update(
     MAX_FORM_PARTS=60,
     MAX_TEXT_LENGTH=100_000,
     UPLOAD_RATE_LIMIT=int(os.environ.get('UPLOAD_RATE_LIMIT', 120)),
+    # Per-IP total uploaded bytes cap per rate window (default 2 GB / 10 min) so
+    # the higher multi-file request count limit cannot be abused to flood storage.
+    UPLOAD_BYTES_PER_IP_WINDOW=int(os.environ.get('UPLOAD_BYTES_PER_IP_WINDOW', 2_000_000_000)),
     LOOKUP_RATE_LIMIT=30,
     # Dedicated bucket for Request Files submissions so a class of 60+ behind
     # one college/office NAT IP can submit multiple files without hitting 429.
@@ -442,10 +445,37 @@ def check_rate_limit(action, limit, window):
     return None
 
 
+def check_upload_byte_budget(n_bytes):
+    """Enforce per-IP total uploaded bytes per RATE_WINDOW_SECONDS.
+
+    Returns Retry-After seconds if adding `n_bytes` would exceed UPLOAD_BYTES_PER_IP_WINDOW,
+    else records the bytes and returns None.
+    """
+    cap = int(app.config.get('UPLOAD_BYTES_PER_IP_WINDOW', 2_000_000_000))
+    if cap <= 0 or n_bytes <= 0:
+        return None
+    address = client_address()
+    now = time.time()
+    window = app.config['RATE_WINDOW_SECONDS']
+    db = get_db()
+    with transaction(db):
+        query(db, 'DELETE FROM rate_limits WHERE started <= ? AND action = ?', (now - window, 'upload_bytes'))
+        row = query(db, 'SELECT hits, started FROM rate_limits WHERE ip = ? AND action = ?',
+                    (address, 'upload_bytes')).fetchone()
+        current = int(row['hits']) if row else 0
+        if current + n_bytes > cap:
+            started = row['started'] if row else now
+            return max(1, int(started + window - now) + 1)
+        query(db, '''INSERT INTO rate_limits VALUES (?, ?, ?, ?)
+                     ON CONFLICT(ip, action) DO UPDATE SET hits = rate_limits.hits + ?''',
+              (address, 'upload_bytes', now, n_bytes, n_bytes))
+    return None
+
+
 @app.before_request
 def limit_requests():
     payload = None
-    if request.endpoint in {'features.api_request_upload', 'features.api_request_submit'}:
+    if request.endpoint == 'features.api_request_upload':
         action, limit = 'request_submit', app.config['REQUEST_SUBMIT_RATE_LIMIT']
         window = app.config['RATE_WINDOW_SECONDS']
     elif request.endpoint in {'upload', 'upload_folder', 'upload_litterbox',
@@ -768,6 +798,12 @@ def upload():
             if size > litterbox_limit:
                 errors.append(f'{filename}: File too large for storage (max 1 GB).')
                 continue
+            retry_bytes = check_upload_byte_budget(size)
+            if retry_bytes is not None:
+                body, status = error_response(
+                    f'Upload bandwidth limit reached. Try again in {retry_bytes} seconds.', 429,
+                )
+                return body, status, {'Retry-After': str(retry_bytes)}
             expires = time.time() + expire_seconds[expiry]
             if provider == 'vercel' and size <= vercel_limit:
                 try:
@@ -902,6 +938,17 @@ def upload_folder():
     files = request.files.getlist('file')
     if not files or len(files) > 50:
         return error_response('Select between 1 and 50 files.', 400)
+    batch_total_bytes = 0
+    for f in files:
+        f.stream.seek(0, 2)
+        batch_total_bytes += f.stream.tell()
+        f.stream.seek(0)
+    retry_bytes = check_upload_byte_budget(batch_total_bytes)
+    if retry_bytes is not None:
+        body, status = error_response(
+            f'Upload bandwidth limit reached. Try again in {retry_bytes} seconds.', 429,
+        )
+        return body, status, {'Retry-After': str(retry_bytes)}
     expires = time.time() + expire_seconds[expiry]
     file_list = []
     blobs_to_clean = []
@@ -1064,6 +1111,12 @@ def upload_litterbox():
         return error_response('Invalid file size.', 400)
     if Path(name).suffix.lower() in banned_exts:
         return error_response(f'{name}: This file extension is blocked.', 400)
+    retry_bytes = check_upload_byte_budget(int(size))
+    if retry_bytes is not None:
+        body, status = error_response(
+            f'Upload bandwidth limit reached. Try again in {retry_bytes} seconds.', 429,
+        )
+        return body, status, {'Retry-After': str(retry_bytes)}
     try:
         shared = save_share('file', name, int(size), time.time() + expire_seconds[expire],
                             url=url, provider='litterbox', custom_key=custom_key,

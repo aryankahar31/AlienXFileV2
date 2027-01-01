@@ -224,6 +224,133 @@ class SpacesAndMultiFileTest(unittest.TestCase):
             html = self.client.get(path).get_data(as_text=True)
             self.assertIn('brand-emblem-svg', html)
 
+    # ── Failing-first tests for PR #8 security audit items 1-4 ───────────────
+
+    def test_1_cannot_attach_or_delete_someone_elses_share_via_room_or_request(self):
+        # Victim creates an independent share
+        victim = self.client.post('/upload', data={'mode': 'text', 'text': 'VICTIM_SECRET', 'expire': '1h'})
+        self.assertEqual(victim.status_code, 200)
+        victim_key = victim.get_json()['uploads'][0]['key']
+
+        # Attacker creates a room and tries to attach victim_key via JSON path -> must be rejected
+        room_code = self.client.post('/api/room/create').get_json()['code']
+        attach_room = self.client.post(f'/api/room/{room_code}/items', json={
+            'kind': 'file', 'sender': 'Attacker', 'name': 'stolen.txt', 'share_key': victim_key,
+        })
+        self.assertEqual(attach_room.status_code, 400, 'Room JSON path must not attach arbitrary share_key')
+
+        # Attacker creates a request and tries to attach victim_key via /submit -> must not exist / rejected
+        req = self.client.post('/api/request/create', json={'title': 'Trap', 'expire': '24h'}).get_json()
+        req_code = req['code']
+        manage_token = req['manage_url'].split('manage=')[1]
+        attach_req = self.client.post(f'/api/request/{req_code}/submit', json={
+            'share_key': victim_key, 'sender_name': 'Attacker', 'filename': 'stolen.txt',
+        })
+        self.assertIn(attach_req.status_code, (404, 405, 410), 'Request /submit attach path must be removed')
+
+        # Even if a DB row in room_items/request_submissions somehow points to victim_key without ownership,
+        # deleting/clearing MUST NOT delete victim's share!
+        with app.app_context():
+            db = flask_app.get_db()
+            features.ensure_feature_tables(db)
+            flask_app.query(
+                db,
+                '''INSERT INTO room_items (id, room_code, sender, kind, name, content, share_key, created_at, expires)
+                   VALUES ('forged01', ?, 'X', 'file', 'f.txt', NULL, ?, 1.0, 9999999999.0)''',
+                (room_code, victim_key),
+            )
+            flask_app.query(
+                db,
+                '''INSERT INTO request_submissions (id, request_code, share_key, sender_name, filename, size, created_at)
+                   VALUES ('forged02', ?, ?, 'X', 'f.txt', 13, 1.0)''',
+                (req_code, victim_key),
+            )
+            db.commit()
+
+        self.client.delete(f'/api/room/{room_code}/items/forged01')
+        self.client.post(f'/api/room/{room_code}/clear')
+        self.client.delete(f'/api/request/{req_code}/submissions/forged02', headers={'X-Manage-Token': manage_token})
+        # Victim's share MUST still exist!
+        self.assertEqual(self.client.get(f'/share/{victim_key}').status_code, 200)
+
+    def test_2_request_zip_enforces_resolve_share_access_and_refuses_burn_shares(self):
+        with patch('flask_app.requests.put', return_value=_mock_blob_put()), \
+             patch('flask_app.requests.get', return_value=_mock_blob_get(b'BURN_CANARY_BYTES')), \
+             patch('flask_app.delete_blobs'):
+            up = self.client.post('/upload', data={
+                'mode': 'file', 'expire': '1h', 'burnAfterDownload': '1',
+                'file': (io.BytesIO(b'BURN_CANARY_BYTES'), 'burn.txt'),
+            })
+            burn_key = up.get_json()['uploads'][0]['key']
+            req = self.client.post('/api/request/create', json={'title': 'ZipTest', 'expire': '24h'}).get_json()
+            req_code = req['code']
+            manage_token = req['manage_url'].split('manage=')[1]
+
+            # Simulate a submission pointing to burn_key directly in DB
+            with app.app_context():
+                db = flask_app.get_db()
+                features.ensure_feature_tables(db)
+                flask_app.query(
+                    db,
+                    '''INSERT INTO request_submissions (id, request_code, share_key, sender_name, filename, size, created_at)
+                       VALUES ('burnsub1', ?, ?, 'Eve', 'burn.txt', 17, 1.0)''',
+                    (req_code, burn_key),
+                )
+                db.commit()
+
+            zresp = self.client.get(f'/api/request/{req_code}/zip?manage={manage_token}')
+            self.assertNotIn(b'BURN_CANARY_BYTES', zresp.get_data())
+            if zresp.status_code == 200 and zresp.mimetype == 'application/zip':
+                with zipfile.ZipFile(io.BytesIO(zresp.get_data())) as zf:
+                    for name in zf.namelist():
+                        self.assertNotIn(b'BURN_CANARY_BYTES', zf.read(name))
+            # Burn share must remain unconsumed
+            self.assertEqual(self.client.get(f'/share/{burn_key}').status_code, 200)
+
+    def test_3_request_zip_spools_to_disk_and_reports_skipped_files(self):
+        req = self.client.post('/api/request/create', json={'title': 'CapTest', 'expire': '24h'}).get_json()
+        req_code = req['code']
+        manage_token = req['manage_url'].split('manage=')[1]
+
+        with patch('flask_app.requests.put', return_value=_mock_blob_put()):
+            r1 = self.client.post(f'/api/request/{req_code}/upload', data={
+                'sender_name': 'Alice', 'file': (io.BytesIO(b'A' * 10), 'first.txt'),
+            })
+            r2 = self.client.post(f'/api/request/{req_code}/upload', data={
+                'sender_name': 'Bob', 'file': (io.BytesIO(b'B' * 10), 'second.txt'),
+            })
+            self.assertEqual(r1.status_code, 201)
+            self.assertEqual(r2.status_code, 201)
+
+        with patch.object(flask_app, 'MAX_ZIP_TOTAL_BYTES', 12), \
+             patch('flask_app.requests.get', return_value=_mock_blob_get(b'0123456789')):
+            zresp = self.client.get(f'/api/request/{req_code}/zip?manage={manage_token}')
+            self.assertEqual(zresp.status_code, 200)
+            self.assertIn('X-Zip-Skipped-Files', zresp.headers)
+            self.assertIn('second.txt', zresp.headers['X-Zip-Skipped-Files'])
+            with zipfile.ZipFile(io.BytesIO(zresp.get_data())) as zf:
+                names = zf.namelist()
+                self.assertIn('_SKIPPED_FILES.txt', names)
+                manifest_text = zf.read('_SKIPPED_FILES.txt').decode()
+                self.assertIn('second.txt', manifest_text)
+
+    def test_4_per_ip_upload_bytes_cap_blocks_storage_flood_before_blob_upload(self):
+        with patch.dict(app.config, UPLOAD_RATE_LIMIT=120, UPLOAD_BYTES_PER_IP_WINDOW=100):
+            with patch('flask_app.requests.put', return_value=_mock_blob_put()):
+                ok = self.client.post('/upload', data={
+                    'mode': 'file', 'expire': '1h',
+                    'file': (io.BytesIO(b'X' * 60), 'one.bin'),
+                })
+                self.assertEqual(ok.status_code, 200)
+
+            with patch('flask_app.requests.put', side_effect=AssertionError('Must not upload over per-IP byte cap')):
+                blocked = self.client.post('/upload', data={
+                    'mode': 'file', 'expire': '1h',
+                    'file': (io.BytesIO(b'Y' * 60), 'two.bin'),
+                })
+                self.assertEqual(blocked.status_code, 429)
+                self.assertIn('Retry-After', blocked.headers)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -13,6 +13,11 @@ FEATURES_SCHEMA = '''
     CREATE TABLE IF NOT EXISTS burn_shares (
         key TEXT PRIMARY KEY
     );
+    CREATE TABLE IF NOT EXISTS share_owners (
+        share_key TEXT PRIMARY KEY,
+        owner_kind TEXT NOT NULL,
+        owner_code TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS rooms (
         code TEXT PRIMARY KEY,
         created_at DOUBLE PRECISION NOT NULL,
@@ -251,6 +256,9 @@ def api_room_upload(room_code):
         return jsonify(error=f'Room item limit ({ROOM_MAX_ITEMS}) reached.'), 429
     if total_bytes + size > ROOM_MAX_TOTAL_BYTES:
         return jsonify(error='Room storage limit (500 MB) reached.'), 413
+    retry_bytes = flask_app.check_upload_byte_budget(size)
+    if retry_bytes is not None:
+        return jsonify(error=f'Upload bandwidth limit reached. Try again in {retry_bytes} seconds.'), 429, {'Retry-After': str(retry_bytes)}
     if not flask_app.app.config.get('BLOB_READ_WRITE_TOKEN'):
         return jsonify(error='File storage is temporarily unavailable.'), 503
 
@@ -282,10 +290,17 @@ def api_room_upload(room_code):
             if not 200 <= response.status_code < 300 or not isinstance(result, dict):
                 raise ValueError('Invalid private storage response.')
             stored_blob = link = flask_app.checked_blob_url(result.get('url'))
-        details = flask_app.save_share('file', filename, size, expires, url=link, provider=actual_provider)
+        details = flask_app.save_share('file', filename, size, expires, url=link, provider=actual_provider,
+                                       burn_after_download=False)
         share_key = details['key']
         item_id = secrets.token_hex(8)
         with flask_app.transaction(db):
+            flask_app.query(
+                db,
+                '''INSERT INTO share_owners (share_key, owner_kind, owner_code) VALUES (?, 'room', ?)
+                   ON CONFLICT(share_key) DO NOTHING''',
+                (share_key, room_code),
+            )
             flask_app.query(
                 db,
                 '''INSERT INTO rooms (code, created_at, expires) VALUES (?, ?, ?)
@@ -336,30 +351,15 @@ def api_room_items(room_code):
     if request.method == 'POST':
         data = request.get_json(silent=True) or {}
         kind = (data.get('kind') or 'text').strip().lower()
-        if kind not in ('text', 'file'):
-            return jsonify(error='Invalid item type.'), 400
+        if kind != 'text':
+            return jsonify(error='Files must be uploaded directly to the room upload endpoint.'), 400
         sender = (data.get('sender') or 'Device').strip()[:40] or 'Device'
-        raw_name = (data.get('name') or ('Snippet' if kind == 'text' else 'File')).strip()[:120]
-        name = flask_app.safe_share_name(raw_name) if kind == 'file' else raw_name
-        content = (data.get('content') or '')[:50_000] if kind == 'text' else None
-        share_key = (data.get('share_key') or '').strip() if kind == 'file' else None
-        if kind == 'text' and not (content and content.strip()):
+        name = (data.get('name') or 'Snippet').strip()[:120]
+        content = (data.get('content') or '')[:50_000]
+        share_key = None
+        if not (content and content.strip()):
             return jsonify(error='Enter text or a link to send.'), 400
-        item_size = len(content.encode('utf-8')) if kind == 'text' else 0
-        if kind == 'file':
-            if not re.fullmatch(r'[A-Za-z0-9]{3,20}', share_key or ''):
-                return jsonify(error='Invalid file share key.'), 400
-            if flask_app.is_banned_extension(name):
-                return jsonify(error='This file type is not allowed.'), 400
-            share_row = flask_app.find_share_by_key(db, share_key)
-            if share_row is None or share_row['expires'] <= now:
-                return jsonify(error='Referenced file share not found or expired.'), 404
-            share_key = share_row['key']
-            if flask_app.is_banned_extension(share_row['name'] or ''):
-                return jsonify(error='This file type is not allowed.'), 400
-            item_size = int(share_row['size'] or 0)
-            if item_size > ROOM_MAX_FILE_BYTES:
-                return jsonify(error='File exceeds the 100 MB Live Room per-file limit.'), 413
+        item_size = len(content.encode('utf-8'))
 
         count, total_bytes = _room_usage(db, room_code, now)
         if count >= ROOM_MAX_ITEMS:
@@ -431,17 +431,25 @@ def api_room_items(room_code):
     )
 
 
-def _delete_share_record_best_effort(db, share_key):
+def _delete_share_record_best_effort(db, share_key, owner_kind, owner_code):
+    """Delete a share and its blob ONLY if explicitly owned by (owner_kind, owner_code)."""
     import flask_app
     if not share_key:
         return
-    sr = flask_app.query(db, 'SELECT key, type, provider, url FROM shares WHERE key = ?', (share_key,)).fetchone()
-    if not sr:
+    owner = flask_app.query(
+        db,
+        'SELECT 1 FROM share_owners WHERE share_key = ? AND owner_kind = ? AND owner_code = ?',
+        (share_key, owner_kind, owner_code),
+    ).fetchone()
+    if owner is None:
         return
+    sr = flask_app.query(db, 'SELECT key, type, provider, url FROM shares WHERE key = ?', (share_key,)).fetchone()
     with flask_app.transaction(db):
-        flask_app.query(db, 'DELETE FROM burn_shares WHERE key = ?', (sr['key'],))
-        flask_app.query(db, 'DELETE FROM shares WHERE key = ?', (sr['key'],))
-    if sr['type'] == 'file' and sr['provider'] == 'vercel' and sr['url']:
+        flask_app.query(db, 'DELETE FROM share_owners WHERE share_key = ?', (share_key,))
+        if sr:
+            flask_app.query(db, 'DELETE FROM burn_shares WHERE key = ?', (sr['key'],))
+            flask_app.query(db, 'DELETE FROM shares WHERE key = ?', (sr['key'],))
+    if sr and sr['type'] == 'file' and sr['provider'] == 'vercel' and sr['url']:
         try:
             flask_app.delete_blobs([sr['url']])
         except Exception:
@@ -466,7 +474,7 @@ def api_room_delete_item(room_code, item_id):
         return jsonify(error='Item not found.'), 404
     with flask_app.transaction(db):
         flask_app.query(db, 'DELETE FROM room_items WHERE id = ? AND room_code = ?', (item_id, room_code))
-    _delete_share_record_best_effort(db, row['share_key'])
+    _delete_share_record_best_effort(db, row['share_key'], 'room', room_code)
     return jsonify(ok=True, deleted=item_id)
 
 
@@ -485,7 +493,7 @@ def api_room_clear(room_code):
     with flask_app.transaction(db):
         flask_app.query(db, 'DELETE FROM room_items WHERE room_code = ?', (room_code,))
     for r in rows:
-        _delete_share_record_best_effort(db, r['share_key'])
+        _delete_share_record_best_effort(db, r['share_key'], 'room', room_code)
     return jsonify(ok=True, cleared=len(rows))
 
 
@@ -656,6 +664,9 @@ def api_request_upload(req_code):
         return jsonify(error=f'Submission limit ({REQUEST_MAX_SUBMISSIONS}) reached for this request.'), 429
     if int(stats['total']) + size > REQUEST_MAX_TOTAL_BYTES:
         return jsonify(error='Total storage limit (1 GB) reached for this request.'), 413
+    retry_bytes = flask_app.check_upload_byte_budget(size)
+    if retry_bytes is not None:
+        return jsonify(error=f'Upload bandwidth limit reached. Try again in {retry_bytes} seconds.'), 429, {'Retry-After': str(retry_bytes)}
     if not flask_app.app.config.get('BLOB_READ_WRITE_TOKEN'):
         return jsonify(error='File storage is temporarily unavailable.'), 503
 
@@ -685,9 +696,16 @@ def api_request_upload(req_code):
             if not 200 <= response.status_code < 300 or not isinstance(result, dict):
                 raise ValueError('Invalid private storage response.')
             stored_blob = flask_app.checked_blob_url(result.get('url'))
-        details = flask_app.save_share('file', filename, size, share_expires, url=stored_blob, provider='vercel')
+        details = flask_app.save_share('file', filename, size, share_expires, url=stored_blob, provider='vercel',
+                                       burn_after_download=False)
         sub_id = secrets.token_hex(8)
         with flask_app.transaction(db):
+            flask_app.query(
+                db,
+                '''INSERT INTO share_owners (share_key, owner_kind, owner_code) VALUES (?, 'request', ?)
+                   ON CONFLICT(share_key) DO NOTHING''',
+                (details['key'], req_code),
+            )
             flask_app.query(
                 db,
                 '''INSERT INTO request_submissions (id, request_code, share_key, sender_name, filename, size, created_at)
@@ -775,16 +793,16 @@ def api_request_delete_submission(req_code, sub_id):
         flask_app.query(
             db, 'DELETE FROM request_submissions WHERE id = ? AND request_code = ?', (sub_id, req_code),
         )
-    _delete_share_record_best_effort(db, sub['share_key'])
+    _delete_share_record_best_effort(db, sub['share_key'], 'request', req_code)
     return jsonify(ok=True, deleted=sub_id)
 
 
 @features_bp.route('/api/request/<req_code>/zip')
 def api_request_download_zip(req_code):
-    """Collector-only endpoint: download all submitted files as one ZIP archive."""
+    """Collector-only endpoint: stream all submitted files as a disk-spooled ZIP archive."""
     import flask_app
+    import tempfile
     import zipfile
-    from io import BytesIO
     db = flask_app.get_db()
     ensure_feature_tables(db)
     row, err = _require_request_manager(db, req_code)
@@ -797,97 +815,117 @@ def api_request_download_zip(req_code):
     ).fetchall()
     if not sub_rows:
         return jsonify(error='No submissions to download.'), 404
-    zip_buf = BytesIO()
+
+    # Spool to disk above 4 MB so ZIP creation stays well inside Render's 512 MB RAM ceiling.
+    spool = tempfile.SpooledTemporaryFile(max_size=4 * 1024 * 1024, mode='w+b')
     found = 0
     total_bytes = 0
     used_names = set()
-    with zipfile.ZipFile(zip_buf, 'w', zipfile.ZIP_DEFLATED) as zf:
-        for s in sub_rows:
-            sr = flask_app.query(db, 'SELECT * FROM shares WHERE key = ?', (s['share_key'],)).fetchone()
-            if not sr or sr['type'] != 'file':
-                continue
-            try:
-                url = flask_app.validated_storage_url(sr['url'], sr['provider'])
-                if sr['provider'] == 'litterbox':
-                    resp = flask_app.requests.get(url, timeout=(10, 60))
-                else:
-                    resp = flask_app.requests.get(
-                        url,
-                        headers={'Authorization': flask_app.blob_headers()['Authorization'], 'Accept-Encoding': 'identity'},
-                        timeout=(10, 60),
+    skipped = []
+    max_zip_bytes = flask_app.MAX_ZIP_TOTAL_BYTES
+
+    try:
+        with zipfile.ZipFile(spool, 'w', zipfile.ZIP_DEFLATED) as zf:
+            for s in sub_rows:
+                fname = s['filename'] or 'file'
+                try:
+                    sr, _, _ = flask_app.resolve_share_access(
+                        db, s['share_key'], mode='content', expected_type='file', consume_burn=False,
                     )
-                if resp.status_code == 200:
-                    content = resp.content
-                    total_bytes += len(content)
-                    if total_bytes > flask_app.MAX_ZIP_TOTAL_BYTES:
+                except flask_app.ShareAccessError as exc:
+                    reason = 'burn-protected (excluded)' if exc.status == 409 else 'unavailable or expired'
+                    skipped.append((fname, reason))
+                    continue
+
+                if total_bytes + int(sr['size'] or 0) > max_zip_bytes:
+                    skipped.append((fname, 'omitted: exceeded ZIP total size limit'))
+                    continue
+
+                resp = None
+                try:
+                    url = flask_app.validated_storage_url(sr['url'], sr['provider'])
+                    if sr['provider'] == 'litterbox':
+                        resp = flask_app.requests.get(url, stream=True, timeout=(10, 60), allow_redirects=False)
+                    else:
+                        resp = flask_app.requests.get(
+                            url,
+                            headers={'Authorization': flask_app.blob_headers()['Authorization'], 'Accept-Encoding': 'identity'},
+                            stream=True, timeout=(10, 60), allow_redirects=False,
+                        )
+                    if resp.status_code != 200:
+                        skipped.append((fname, f'storage unavailable (HTTP {resp.status_code})'))
                         continue
-                    safe_sender = re.sub(r'[^A-Za-z0-9._-]+', '_', s['sender_name'] or 'Anonymous').strip('_')[:30] or 'Anonymous'
-                    entry = flask_app.zip_entry_name(f'{safe_sender}_{s["filename"]}', used_names)
-                    zf.writestr(entry, content)
-                    found += 1
-            except Exception:
-                continue
-    if not found:
-        return jsonify(error='No submission files could be downloaded.'), 502
-    zip_buf.seek(0)
-    resp = Response(zip_buf.getvalue(), mimetype='application/zip')
-    resp.headers.set(
-        'Content-Disposition', 'attachment',
-        filename=flask_app.safe_share_name(row['title'], fallback=f'request-{req_code}') + '.zip',
-    )
-    return resp
 
+                    # Stream into a small per-file spool before committing to the ZIP so an
+                    # oversized upstream stream never corrupts the archive or blows RAM.
+                    file_spool = tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024, mode='w+b')
+                    file_bytes = 0
+                    overflow = False
+                    try:
+                        for chunk in resp.iter_content(chunk_size=64 * 1024):
+                            if not chunk:
+                                continue
+                            file_bytes += len(chunk)
+                            if total_bytes + file_bytes > max_zip_bytes:
+                                overflow = True
+                                break
+                            file_spool.write(chunk)
+                        if overflow:
+                            skipped.append((fname, 'omitted: exceeded ZIP total size limit'))
+                            continue
+                        file_spool.seek(0)
+                        safe_sender = re.sub(r'[^A-Za-z0-9._-]+', '_', s['sender_name'] or 'Anonymous').strip('_')[:30] or 'Anonymous'
+                        entry = flask_app.zip_entry_name(f'{safe_sender}_{fname}', used_names)
+                        with zf.open(entry, 'w') as dst:
+                            while True:
+                                buf = file_spool.read(64 * 1024)
+                                if not buf:
+                                    break
+                                dst.write(buf)
+                        total_bytes += file_bytes
+                        found += 1
+                    finally:
+                        file_spool.close()
+                except Exception:
+                    skipped.append((fname, 'storage fetch error'))
+                finally:
+                    if resp is not None:
+                        resp.close()
 
-@features_bp.route('/api/request/<req_code>/submit', methods=['POST'])
-def api_request_submit(req_code):
-    import flask_app
-    if not REQ_CODE_RE.fullmatch(req_code or ''):
-        return jsonify(error='Invalid file request.'), 404
-    db = flask_app.get_db()
-    ensure_feature_tables(db)
-    row = flask_app.query(db, 'SELECT * FROM file_requests WHERE code = ?', (req_code,)).fetchone()
-    if row is None and req_code != req_code.upper():
-        row = flask_app.query(db, 'SELECT * FROM file_requests WHERE code = ?', (req_code.upper(),)).fetchone()
-    if row is None:
-        return jsonify(error='File request not found.'), 404
-    req_code = row['code']
-    if row['expires'] <= time.time():
-        return jsonify(error='This file request has expired.'), 410
-    data = request.get_json(silent=True) or {}
-    share_key = (data.get('share_key') or '').strip()
-    sender_name = (data.get('sender_name') or 'Anonymous').strip()[:60] or 'Anonymous'
-    filename = flask_app.safe_share_name((data.get('filename') or 'Submission').strip()[:160])
-    if not re.fullmatch(r'[A-Za-z0-9]{3,20}', share_key):
-        return jsonify(error='Invalid share key.'), 400
-    if flask_app.is_banned_extension(filename):
-        return jsonify(error='This file type is not allowed.'), 400
-    share_row = flask_app.find_share_by_key(db, share_key)
-    if share_row is None or share_row['expires'] <= time.time():
-        return jsonify(error='Referenced share not found or expired.'), 404
-    share_key = share_row['key']
-    if flask_app.is_banned_extension(share_row['name'] or ''):
-        return jsonify(error='This file type is not allowed.'), 400
-    size = int(share_row['size'] or 0)
-    if size > REQUEST_MAX_FILE_BYTES:
-        return jsonify(error='File exceeds the 100 MB per-submission limit.'), 413
-    stats = flask_app.query(
-        db, 'SELECT COUNT(*) AS cnt, COALESCE(SUM(size), 0) AS total FROM request_submissions WHERE request_code = ?',
-        (req_code,),
-    ).fetchone()
-    if int(stats['cnt']) >= REQUEST_MAX_SUBMISSIONS:
-        return jsonify(error=f'Submission limit ({REQUEST_MAX_SUBMISSIONS}) reached for this request.'), 429
-    if int(stats['total']) + size > REQUEST_MAX_TOTAL_BYTES:
-        return jsonify(error='Total storage limit (1 GB) reached for this request.'), 413
-    sub_id = secrets.token_hex(8)
-    now = time.time()
-    with flask_app.transaction(db):
-        flask_app.query(
-            db,
-            '''INSERT INTO request_submissions (id, request_code, share_key, sender_name, filename, size, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)''',
-            (sub_id, req_code, share_key, sender_name, filename, size, now),
+            if found and skipped:
+                lines = ['The following files were omitted from this ZIP archive:', '']
+                for sk_name, sk_reason in skipped:
+                    lines.append(f'- {sk_name}: {sk_reason}')
+                zf.writestr('_SKIPPED_FILES.txt', '\n'.join(lines) + '\n')
+
+        if not found:
+            spool.close()
+            if any('burn-protected' in r for _, r in skipped):
+                return jsonify(error='Burn-after-download shares cannot be included in a ZIP archive.'), 409
+            return jsonify(error='No submission files could be downloaded.'), 502
+
+        spool.seek(0)
+
+        def _stream_zip():
+            while True:
+                chunk = spool.read(64 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+
+        resp = Response(_stream_zip(), mimetype='application/zip')
+        resp.headers.set(
+            'Content-Disposition', 'attachment',
+            filename=flask_app.safe_share_name(row['title'], fallback=f'request-{req_code}') + '.zip',
         )
-    return jsonify(ok=True, id=sub_id), 201
+        if skipped:
+            safe_header = ', '.join(re.sub(r'[\r\n,;]+', '_', name)[:80] for name, _ in skipped)[:500]
+            resp.headers['X-Zip-Skipped-Files'] = safe_header
+        resp.call_on_close(spool.close)
+        return resp
+    except Exception:
+        spool.close()
+        raise
 
 
 @features_bp.route('/qr/request/<req_code>')
