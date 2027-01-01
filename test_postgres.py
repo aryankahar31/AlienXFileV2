@@ -18,7 +18,7 @@ if TEST_URL:
     from psycopg import sql
     from psycopg.conninfo import make_conninfo
     from psycopg.rows import dict_row
-    from flask_app import app, get_db, query, transaction
+    from flask_app import _pg_schema_ready, app, get_db, initialize_database, query, transaction
 
 
 @unittest.skipUnless(TEST_URL, 'Set ALIENX_TEST_DATABASE_URL to run isolated PostgreSQL tests')
@@ -189,7 +189,7 @@ with patch('flask_app.time.time', return_value=float(sys.argv[2])), patch(
             db = get_db()
             # setUp created this unique, empty schema; never alter a shared schema.
             self.assertEqual(db.execute('SELECT COUNT(*) AS n FROM shares').fetchone()['n'], 0)
-            db.execute('ALTER TABLE shares DROP COLUMN provider')
+            db.execute('ALTER TABLE shares DROP COLUMN provider, DROP COLUMN salt, DROP COLUMN iv, DROP COLUMN is_encrypted')
             with transaction(db):
                 for row in legacy:
                     query(db, '''INSERT INTO shares (key, type, name, content, url, size, expires)
@@ -205,9 +205,12 @@ with patch('flask_app.time.time', return_value=float(sys.argv[2])), patch(
                                        FROM information_schema.columns
                                        WHERE table_schema = current_schema() AND table_name = 'shares'
                                        ORDER BY ordinal_position''').fetchall()
-                self.assertEqual([row['column_name'] for row in schema], [*columns, 'provider'])
-                self.assertEqual(schema[-1]['data_type'], 'text')
-                self.assertEqual(schema[-1]['column_default'], "'vercel'::text")
+                self.assertEqual([row['column_name'] for row in schema],
+                                 [*columns, 'provider', 'salt', 'iv', 'is_encrypted'])
+                by_name = {row['column_name']: row for row in schema}
+                self.assertEqual(by_name['provider']['data_type'], 'text')
+                self.assertEqual(by_name['provider']['column_default'], "'vercel'::text")
+                self.assertEqual(by_name['is_encrypted']['column_default'], '0')
                 rows = db.execute('SELECT * FROM shares ORDER BY key').fetchall()
                 self.assertEqual([tuple(row[name] for name in columns) for row in rows], legacy)
                 self.assertEqual([row['provider'] for row in rows], [None, 'vercel', 'litterbox', 'litterbox'])
@@ -245,6 +248,67 @@ with patch('flask_app.time.time', return_value=float(sys.argv[2])), patch(
             self.assertEqual(response.mimetype, 'text/html')
             self.assertIn(b'<form', response.data)
         self.post.assert_not_called()
+
+    def test_schema_readiness_fast_path_skips_ddl_on_existing_db(self):
+        with app.app_context():
+            db = get_db()
+            self.assertTrue(_pg_schema_ready(db))
+            with patch.object(db, 'transaction', side_effect=AssertionError('DDL should be skipped when ready')):
+                initialize_database()
+            # Inserting a legacy file row with provider IS NULL invalidates the fast path.
+            db.execute(
+                '''INSERT INTO shares (key, type, name, url, size, expires, provider)
+                   VALUES (%s, 'file', 'old.txt', 'https://litter.catbox.moe/old.txt', 1, %s, NULL)''',
+                ('99901', self.now + 3600),
+            )
+            self.assertFalse(_pg_schema_ready(db))
+            initialize_database()
+            self.assertTrue(_pg_schema_ready(db))
+            row = db.execute("SELECT provider FROM shares WHERE key = '99901'").fetchone()
+            self.assertEqual(row['provider'], 'litterbox')
+
+    def test_concurrent_initialization_is_safe(self):
+        def run_init(_):
+            with app.app_context():
+                initialize_database()
+            return True
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(run_init, range(12)))
+        self.assertEqual(results, [True] * 12)
+        with app.app_context():
+            self.assertTrue(_pg_schema_ready(get_db()))
+
+    def test_gunicorn_preload_does_not_leak_db_connection_to_forked_worker(self):
+        import importlib.util
+        from flask import g
+
+        spec = importlib.util.spec_from_file_location(
+            'gunicorn_conf', Path(__file__).resolve().parent / 'gunicorn.conf.py'
+        )
+        conf = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(conf)
+        self.assertTrue(conf.preload_app)
+
+        opened = []
+        real_connect = psycopg.connect
+
+        def tracking_connect(*args, **kwargs):
+            conn = real_connect(*args, **kwargs)
+            opened.append(conn)
+            return conn
+
+        with patch('psycopg.connect', side_effect=tracking_connect):
+            conf.on_starting(None)
+
+        # Master initialization must close its connection before Gunicorn forks workers.
+        self.assertEqual(len(opened), 1)
+        self.assertTrue(opened[0].closed)
+        with app.app_context():
+            self.assertNotIn('db', g)
+            # Worker request opens its own independent connection and works cleanly.
+            resp = self.upload('after gunicorn preload')
+            self.assertEqual(resp.status_code, 200)
 
 
 if __name__ == '__main__':
