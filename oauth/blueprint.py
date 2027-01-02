@@ -5,6 +5,8 @@ import time
 from urllib.parse import parse_qsl, quote, unquote_plus, urlencode, urlparse, urlunparse
 
 import requests
+from werkzeug.exceptions import RequestEntityTooLarge
+
 from flask import (Blueprint, current_app, jsonify, redirect, render_template, request,
                    url_for)
 
@@ -229,6 +231,46 @@ def _authenticate_client():
     return client, None, None
 
 
+# Optional RFC 7591 metadata that is stored verbatim, so each field needs a type
+# and length bound before it reaches the database or a rendered consent screen.
+METADATA_URI_FIELDS = ('client_uri', 'logo_uri', 'tos_uri', 'policy_uri')
+METADATA_TEXT_FIELDS = ('software_id', 'software_version')
+MAX_METADATA_URI = 512
+MAX_METADATA_TEXT = 128
+MAX_CONTACTS = 5
+MAX_CONTACT_LEN = 254
+MAX_REGISTRATION_BYTES = 64 * 1024
+
+
+def _validate_client_metadata(payload):
+    """Reject malformed optional metadata. Returns an error string, or None."""
+    for field in METADATA_URI_FIELDS:
+        if field not in payload:
+            continue
+        value = payload[field]
+        if not isinstance(value, str) or not value or len(value) > MAX_METADATA_URI:
+            return f'{field} must be a URL of at most {MAX_METADATA_URI} characters.'
+        parsed = urlparse(value)
+        if parsed.scheme not in ('https', 'http') or not parsed.netloc:
+            return f'{field} must be an absolute http(s) URL.'
+        if parsed.scheme == 'http' and parsed.hostname not in ('localhost', '127.0.0.1', '::1'):
+            return f'{field} must use HTTPS outside local development.'
+    for field in METADATA_TEXT_FIELDS:
+        if field not in payload:
+            continue
+        value = payload[field]
+        if not isinstance(value, str) or not value or len(value) > MAX_METADATA_TEXT:
+            return f'{field} must be text of at most {MAX_METADATA_TEXT} characters.'
+    if 'contacts' in payload:
+        contacts = payload['contacts']
+        if not isinstance(contacts, list) or len(contacts) > MAX_CONTACTS:
+            return f'contacts must be a list of at most {MAX_CONTACTS} entries.'
+        for entry in contacts:
+            if not isinstance(entry, str) or not entry or len(entry) > MAX_CONTACT_LEN:
+                return f'each contact must be text of at most {MAX_CONTACT_LEN} characters.'
+    return None
+
+
 def _validate_registration(payload):
     if not isinstance(payload, dict):
         return None, 'Request body must be a JSON object.'
@@ -237,13 +279,19 @@ def _validate_registration(payload):
             or not all(validate_redirect_uri(uri) for uri in uris)):
         return None, 'redirect_uris must contain 1-10 valid HTTPS (or localhost HTTP) URLs.'
     grant_types = payload.get('grant_types', ['authorization_code', 'refresh_token'])
+    # Reject non-string entries before building a set: an unhashable value such
+    # as a dict would otherwise raise TypeError and surface as a 500.
     if (not isinstance(grant_types, list)
+            or not all(isinstance(grant, str) for grant in grant_types)
             or not set(grant_types).issubset({'authorization_code', 'refresh_token'})
             or 'authorization_code' not in grant_types):
         return None, 'grant_types must contain authorization_code and only supported grants.'
     response_types = payload.get('response_types', ['code'])
     if not isinstance(response_types, list) or response_types != ['code']:
         return None, 'response_types must be ["code"].'
+    metadata_error = _validate_client_metadata(payload)
+    if metadata_error:
+        return None, metadata_error
     method = payload.get('token_endpoint_auth_method', 'none')
     if method not in ('none', 'client_secret_basic', 'client_secret_post'):
         return None, 'Unsupported token_endpoint_auth_method.'
@@ -337,7 +385,13 @@ def register():
         return _json({'error': 'not_found'}, 404)
     if not current_app.config.get('OAUTH_DCR_ENABLED', True):
         return _oauth_error('invalid_client_metadata', 'Dynamic client registration is disabled.', 403)
-    payload = request.get_json(silent=True)
+    # Cap the body before parsing: registration is unauthenticated, so an
+    # oversized payload must not be buffered or parsed at all.
+    request.max_content_length = MAX_REGISTRATION_BYTES
+    try:
+        payload = request.get_json(silent=True)
+    except RequestEntityTooLarge:
+        return _oauth_error('invalid_client_metadata', 'Request body is too large.', 413)
     values, error = _validate_registration(payload)
     if error:
         return _oauth_error('invalid_client_metadata', error)
