@@ -50,6 +50,21 @@ def _oauth_error(error, description, status=400, headers=None):
     return _json({'error': error, 'error_description': description}, status, headers)
 
 
+def _throttle(action, config_key, default):
+    """Reserve one unit of the per-address budget for an OAuth endpoint.
+
+    Returns a 429 response when the caller is over budget, else None. Each of
+    these endpoints is reachable without an established session, so an
+    unthrottled one is an open brute-force or enumeration surface.
+    """
+    limit = int(current_app.config.get(config_key) or default)
+    window = int(current_app.config.get('RATE_WINDOW_SECONDS') or 600)
+    if store.reserve_rate_limit(action, store.client_address(), limit, window):
+        return _oauth_error('slow_down', 'Too many requests. Try again later.', 429,
+                            {'Retry-After': str(window)})
+    return None
+
+
 def _render_error(message, status=400):
     return render_template('oauth_error.html', error=message), status
 
@@ -389,6 +404,9 @@ def register():
         return _json({'error': 'not_found'}, 404)
     if not current_app.config.get('OAUTH_DCR_ENABLED', True):
         return _oauth_error('invalid_client_metadata', 'Dynamic client registration is disabled.', 403)
+    throttled = _throttle('oauth_register', 'OAUTH_REGISTER_RATE_LIMIT', 10)
+    if throttled:
+        return throttled
     # Cap the body before parsing: registration is unauthenticated, so an
     # oversized payload must not be buffered or parsed at all.
     request.max_content_length = MAX_REGISTRATION_BYTES
@@ -430,6 +448,10 @@ def authorize():
         return _render_error('Not found.', 404)
     if not owner_configured():
         return _render_error('The owner account is not configured yet.', 503)
+    limit = int(current_app.config.get('OAUTH_AUTHORIZE_RATE_LIMIT') or 60)
+    window = int(current_app.config.get('RATE_WINDOW_SECONDS') or 600)
+    if store.reserve_rate_limit('oauth_authorize', store.client_address(), limit, window):
+        return _render_error('Too many requests. Try again later.', 429)
     client_id = request.args.get('client_id') or ''
     client = _resolve_client(client_id)
     if client is None:
@@ -494,6 +516,9 @@ def authorize_decision():
 def token():
     if not oauth_enabled():
         return _json({'error': 'not_found'}, 404)
+    throttled = _throttle('oauth_token', 'OAUTH_TOKEN_RATE_LIMIT', 60)
+    if throttled:
+        return throttled
     if request.mimetype not in ('application/x-www-form-urlencoded', 'multipart/form-data'):
         return _oauth_error('invalid_request',
                             'The token endpoint requires application/x-www-form-urlencoded.')
@@ -606,6 +631,9 @@ def _token_refresh(client):
 def revoke():
     if not oauth_enabled():
         return _json({'error': 'not_found'}, 404)
+    throttled = _throttle('oauth_revoke', 'OAUTH_REVOKE_RATE_LIMIT', 30)
+    if throttled:
+        return throttled
     client, error, description = _authenticate_client()
     if error:
         headers = {}

@@ -540,7 +540,6 @@ class OAuthTest(unittest.TestCase):
             'token': 'unknown-token', 'client_id': data['client_id']})
         self.assertEqual(response.status_code, 200)
 
-    @unittest.skip('requires MCP OAuth enforcement (PR C)')
 
     def test_token_rate_limit_returns_retry_after(self):
         with patch.dict(app.config, OAUTH_TOKEN_RATE_LIMIT=1):
@@ -552,7 +551,6 @@ class OAuthTest(unittest.TestCase):
 
     # ── MCP scopes ──────────────────────────────────────────────────────────
 
-    @unittest.skip('requires MCP OAuth enforcement (PR C)')
 
     def test_mcp_requires_oauth_and_advertises_challenge(self):
         response, body = self.rpc('tools/list')
@@ -566,7 +564,6 @@ class OAuthTest(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertIn('invalid_token', response.headers['WWW-Authenticate'])
 
-    @unittest.skip('requires MCP OAuth enforcement (PR C)')
 
     def test_mcp_read_and_write_scopes_are_enforced(self):
         _, data = self.register(scope='alienxfile:read alienxfile:write alienxfile:admin')
@@ -593,7 +590,6 @@ class OAuthTest(unittest.TestCase):
             headers={'Authorization': 'Bearer ' + admin['access_token']})
         self.assertEqual(response.status_code, 200)
 
-    @unittest.skip('requires MCP OAuth enforcement (PR C)')
 
     def test_mcp_tool_catalog_declares_oauth_flow(self):
         response, body = self.rpc('tools/list',

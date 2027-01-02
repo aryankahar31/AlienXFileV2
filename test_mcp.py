@@ -59,6 +59,10 @@ class McpTest(unittest.TestCase):
             UPLOAD_RATE_LIMIT=1000, LOOKUP_RATE_LIMIT=1000, RATE_WINDOW_SECONDS=60,
             TRUST_PYTHONANYWHERE_PROXY=False, TRUST_RENDER_PROXY=False,
             MCP_ENABLED=True, MCP_API_KEY='', MCP_MAX_UPLOAD_BYTES=5_242_880,
+            # Anonymous MCP is now opt-in: without a credential the endpoint
+            # refuses requests instead of silently serving unauthenticated traffic.
+            MCP_ALLOW_ANONYMOUS=True, MCP_ALLOW_ANONYMOUS_WRITES=True,
+            MCP_OAUTH_ENABLED=False,
             MCP_RATE_LIMIT=1000, MCP_LOOKUP_RATE_LIMIT=1000, MCP_RATE_WINDOW=600,
             MCP_PUBLIC_BASE_URL='',
             MCP_ALLOWED_ORIGINS='https://chatgpt.com,https://chat.openai.com'))

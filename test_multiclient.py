@@ -200,7 +200,6 @@ class MultiClientTest(unittest.TestCase):
         self.assertIn('Beta Client', self.client.get('/account').get_data(as_text=True))
         self.assertNotIn('Alpha Client', self.client.get('/account').get_data(as_text=True))
 
-    @unittest.skip('requires MCP OAuth enforcement (PR C)')
 
     def test_scopes_are_enforced_per_client(self):
         read_client = self.register('Read Client', REDIRECT_A, 'alienxfile:read')

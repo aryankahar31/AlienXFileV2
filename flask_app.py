@@ -187,6 +187,11 @@ if not owner_password_hash:
     logger.info('OWNER_PASSWORD_HASH is not set; OAuth owner login is disabled.')
 
 app.config.update(
+    # Opt-in only: without a credential MCP refuses requests rather than
+    # silently serving anonymous traffic.
+    MCP_ALLOW_ANONYMOUS=_enabled_env('MCP_ALLOW_ANONYMOUS', '0'),
+    MCP_ALLOW_ANONYMOUS_WRITES=_enabled_env('MCP_ALLOW_ANONYMOUS_WRITES', '0'),
+    MCP_OAUTH_ENABLED=_enabled_env('MCP_OAUTH_ENABLED', '1'),
     SECRET_KEY=oauth_secret_key,
     OAUTH_ENABLED=_oauth_enabled_flag,
     OAUTH_ISSUER=oauth_issuer,

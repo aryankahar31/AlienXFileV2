@@ -51,6 +51,10 @@ class SecurityBugRegressionsTest(unittest.TestCase):
             BLOB_READ_WRITE_TOKEN=BLOB_TOKEN,
             MCP_ENABLED=True,
             MCP_API_KEY='',
+            # Anonymous MCP is opt-in since OAuth landed; without a credential
+            # the endpoint refuses requests rather than serving them.
+            MCP_ALLOW_ANONYMOUS=True, MCP_ALLOW_ANONYMOUS_WRITES=True,
+            MCP_OAUTH_ENABLED=False,
         ))
         self.client = app.test_client()
 

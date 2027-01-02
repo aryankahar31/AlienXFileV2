@@ -21,6 +21,7 @@ class FeaturesTest(unittest.TestCase):
         contexts.enter_context(patch.dict(
             app.config, TESTING=True, DATABASE_URL='', DATABASE=self.db_path,
             UPLOAD_RATE_LIMIT=100, LOOKUP_RATE_LIMIT=100, MCP_ENABLED=True, MCP_API_KEY='',
+            MCP_ALLOW_ANONYMOUS=True, MCP_ALLOW_ANONYMOUS_WRITES=True, MCP_OAUTH_ENABLED=False,
         ))
         self.client = app.test_client()
 
