@@ -384,6 +384,31 @@ def revoke_client(client_id, owner=None):
                         WHERE client_id = ? AND consumed_at IS NULL''', (now, client_id))
 
 
+def client_address():
+    """Caller address for rate limiting, via the app's trusted-proxy handling."""
+    return _fa().client_address()
+
+
+def rate_limited(action, identity, limit, window):
+    """Whether `identity` is already over budget, without consuming one.
+
+    Lets a caller reject an over-limit request before doing work, and charge the
+    budget only on failure.
+    """
+    fa = _fa()
+    db = fa.get_db()
+    now = _now()
+    identity = str(identity or 'unknown')[:200]
+    with fa.transaction(db):
+        # Drop expired windows first. Without this a counter that aged out still
+        # reads as over budget, locking the caller out past the window.
+        fa.query(db, 'DELETE FROM rate_limits WHERE action = ? AND started <= ?',
+                 (action, now - window))
+        row = fa.query(db, 'SELECT hits FROM rate_limits WHERE ip = ? AND action = ?',
+                       (identity, action)).fetchone()
+    return bool(row and row['hits'] > limit)
+
+
 def record_rate_limit(action, identity, limit, window):
     fa = _fa()
     db = fa.get_db()

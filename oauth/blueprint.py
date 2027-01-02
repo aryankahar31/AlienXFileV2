@@ -52,6 +52,13 @@ def _render_error(message, status=400):
     return render_template('oauth_error.html', error=message), status
 
 
+def _throttled_login(window):
+    body, status = _render_error('Too many sign-in attempts. Try again later.', 429)
+    response = current_app.make_response((body, status))
+    response.headers['Retry-After'] = str(window)
+    return response
+
+
 def _append_query(uri, params):
     parsed = urlparse(uri)
     query = [(key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True)
@@ -573,18 +580,23 @@ def login():
         return _login_form(next_url, 'The sign-in form expired. Please try again.', 400)
     username = (request.form.get('username') or '').strip()[:200]
     password = request.form.get('password') or ''
-    retry = store.record_rate_limit(
-        'login_user', username or 'unknown', 10,
-        int(current_app.config.get('OAUTH_LOGIN_WINDOW', 900)))
-    if retry:
-        response, _ = _render_error(
-            f'Too many sign-in attempts. Try again in {retry} seconds.', 429)
-        response.headers['Retry-After'] = str(retry)
-        return response
+    window = int(current_app.config.get('OAUTH_LOGIN_WINDOW', 900))
+    limit = int(current_app.config.get('LOGIN_RATE_LIMIT', 20))
+    # Keyed on the caller's address as well as the username: keying on username
+    # alone lets an attacker rotate usernames to reset the counter, and keying
+    # on address alone lets one attacker lock out the real owner.
+    address = store.client_address()
+    if (store.rate_limited('login_addr', address, limit, window)
+            or store.rate_limited('login_user', f'{address}|{username or "unknown"}', 10, window)):
+        return _throttled_login(window)
     if not verify_owner_password(
             username, password,
             current_app.config['OWNER_USERNAME'],
             current_app.config['OWNER_PASSWORD_HASH']):
+        # Only failures consume the budget, so a legitimate owner signing in
+        # repeatedly is never throttled.
+        store.record_rate_limit('login_addr', address, limit, window)
+        store.record_rate_limit('login_user', f'{address}|{username or "unknown"}', 10, window)
         return _login_form(next_url, 'Invalid username or password.', 401)
     previous_session = _session_token()
     if previous_session:
