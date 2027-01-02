@@ -640,18 +640,32 @@ def login():
     # alone lets an attacker rotate usernames to reset the counter, and keying
     # on address alone lets one attacker lock out the real owner.
     address = store.client_address()
-    if (store.rate_limited('login_addr', address, limit, window)
-            or store.rate_limited('login_user', f'{address}|{username or "unknown"}', 10, window)):
+    user_key = f'{address}|{username or "unknown"}'
+    # Reserve both budgets atomically *before* verifying the password. Checking
+    # and then incrementing afterwards let concurrent requests all read the same
+    # stale count and proceed, so the limit could be overrun arbitrarily.
+    addr_over = store.reserve_rate_limit('login_addr', address, limit, window)
+    user_over = store.reserve_rate_limit('login_user', user_key, 10, window)
+    if addr_over or user_over:
         return _throttled_login(window)
-    if not verify_owner_password(
+    try:
+        authenticated = verify_owner_password(
             username, password,
             current_app.config['OWNER_USERNAME'],
-            current_app.config['OWNER_PASSWORD_HASH']):
-        # Only failures consume the budget, so a legitimate owner signing in
-        # repeatedly is never throttled.
-        store.record_rate_limit('login_addr', address, limit, window)
-        store.record_rate_limit('login_user', f'{address}|{username or "unknown"}', 10, window)
+            current_app.config['OWNER_PASSWORD_HASH'])
+    except Exception:
+        # An unexpected verification failure must not silently spend the
+        # caller's budget, and must not be reported as a credential failure.
+        store.release_rate_limit('login_addr', address)
+        store.release_rate_limit('login_user', user_key)
+        raise
+    if not authenticated:
+        # The failed attempt keeps its reservation.
         return _login_form(next_url, 'Invalid username or password.', 401)
+    # Success costs nothing, so repeated legitimate sign-ins are never throttled
+    # while concurrent failed attempts stay counted.
+    store.release_rate_limit('login_addr', address)
+    store.release_rate_limit('login_user', user_key)
     previous_session = _session_token()
     if previous_session:
         store.revoke_session(previous_session)

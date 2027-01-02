@@ -389,11 +389,54 @@ def client_address():
     return _fa().client_address()
 
 
+def reserve_rate_limit(action, identity, limit, window):
+    """Atomically consume one unit of `identity`'s budget.
+
+    Returns True when the caller is over budget and must be rejected.
+
+    Increment-then-compare inside a single transaction, so concurrent callers
+    serialise on the row rather than all reading a stale count. The previous
+    check-then-act pair admitted every concurrent request, because each one read
+    the old value before any of them wrote. A reservation is taken *before* the
+    expensive password verification and released afterwards on success, so the
+    transaction is never held open across Argon2.
+    """
+    fa = _fa()
+    db = fa.get_db()
+    now = _now()
+    identity = str(identity or 'unknown')[:200]
+    with fa.transaction(db):
+        fa.query(db, 'DELETE FROM rate_limits WHERE action = ? AND started <= ?',
+                 (action, now - window))
+        fa.query(db, '''INSERT INTO rate_limits VALUES (?, ?, ?, 1)
+                        ON CONFLICT(ip, action) DO UPDATE SET hits = rate_limits.hits + 1''',
+                 (identity, action, now))
+        row = fa.query(db, 'SELECT hits FROM rate_limits WHERE ip = ? AND action = ?',
+                       (identity, action)).fetchone()
+    return bool(row and row['hits'] > limit)
+
+
+def release_rate_limit(action, identity):
+    """Give back one reserved unit, without dropping below zero.
+
+    Used after a successful sign-in so a legitimate caller never spends budget,
+    while concurrent failures stay counted.
+    """
+    fa = _fa()
+    db = fa.get_db()
+    identity = str(identity or 'unknown')[:200]
+    with fa.transaction(db):
+        fa.query(db, '''UPDATE rate_limits SET hits = hits - 1
+                        WHERE ip = ? AND action = ? AND hits > 0''',
+                 (identity, action))
+        fa.query(db, 'DELETE FROM rate_limits WHERE ip = ? AND action = ? AND hits <= 0',
+                 (identity, action))
+
+
 def rate_limited(action, identity, limit, window):
     """Whether `identity` is already over budget, without consuming one.
 
-    Lets a caller reject an over-limit request before doing work, and charge the
-    budget only on failure.
+    Read-only: use `reserve_rate_limit` where concurrent correctness matters.
     """
     fa = _fa()
     db = fa.get_db()

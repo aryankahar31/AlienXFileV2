@@ -201,6 +201,62 @@ class LoginRateLimitTest(_OAuthAppCase):
             self.assertFalse(
                 store.rate_limited('login_addr', address, self.login_rate_limit, 900))
 
+    def test_concurrent_attempts_cannot_overrun_the_budget(self):
+        """The reservation must serialise concurrent callers.
+
+        Check-then-act admitted every concurrent request, because each read the
+        same stale count before any of them wrote. The sleep stands in for the
+        Argon2 verification that sits between the two steps in the real handler.
+        """
+        import threading
+        import time
+
+        from oauth import store
+
+        limit = 5
+        workers = 12
+        admitted = []
+        lock = threading.Lock()
+        barrier = threading.Barrier(workers)
+
+        def attempt():
+            with app.test_request_context('/login'):
+                barrier.wait()
+                if not store.reserve_rate_limit('login_addr', '198.51.100.7', limit, 900):
+                    with lock:
+                        admitted.append(1)
+                    time.sleep(0.05)
+
+        with app.test_request_context('/login'):
+            initialize_database()
+        threads = [threading.Thread(target=attempt) for _ in range(workers)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertLessEqual(
+            len(admitted), limit + 1,
+            f'{len(admitted)} of {workers} concurrent attempts were admitted against '
+            f'limit {limit}; the reservation is not atomic',
+        )
+
+    def test_successful_sign_in_releases_its_reservation(self):
+        from oauth import store
+
+        with app.test_request_context('/login'):
+            initialize_database()
+            address = '203.0.113.42'
+            self.assertFalse(store.reserve_rate_limit('login_addr', address, 5, 900))
+            self.assertFalse(store.reserve_rate_limit('login_addr', address, 5, 900))
+            store.release_rate_limit('login_addr', address)
+            store.release_rate_limit('login_addr', address)
+            # Both reservations released, so the row is gone rather than negative.
+            self.assertFalse(store.rate_limited('login_addr', address, 5, 900))
+            # Releasing past zero must not underflow into a negative budget.
+            store.release_rate_limit('login_addr', address)
+            self.assertFalse(store.rate_limited('login_addr', address, 5, 900))
+
     def test_expired_window_recovers(self):
         from oauth import store
 
