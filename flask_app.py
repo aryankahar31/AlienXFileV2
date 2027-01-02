@@ -148,20 +148,36 @@ def _enabled_env(name, default):
 
 # OAuth 2.1 authorization server. Disabled unless ALIENX_OAUTH_ENABLED is set:
 # the endpoints stay unreachable until an operator turns them on deliberately.
+_oauth_enabled_flag = _enabled_env('ALIENX_OAUTH_ENABLED', '0')
 oauth_issuer = (os.environ.get('OAUTH_ISSUER')
                 or os.environ.get('ALIENX_PUBLIC_BASE_URL')
                 or SITE_URL).rstrip('/')
 oauth_audience = (os.environ.get('OAUTH_AUDIENCE') or oauth_issuer + '/mcp').rstrip('/')
 _issuer_url = urlparse(oauth_issuer)
 _audience_url = urlparse(oauth_audience)
-if (_issuer_url.scheme not in ('http', 'https') or not _issuer_url.netloc
-        or _issuer_url.path not in ('', '/') or _issuer_url.query or _issuer_url.fragment
-        or '@' in _issuer_url.netloc):
-    raise ValueError('OAUTH_ISSUER must be an absolute origin such as https://example.com.')
-if _issuer_url.scheme != 'https' and _issuer_url.hostname not in ('localhost', '127.0.0.1', '::1'):
-    raise ValueError('OAUTH_ISSUER must use HTTPS outside local development.')
-if _audience_url.scheme not in ('http', 'https') or not _audience_url.netloc:
-    raise ValueError('OAUTH_AUDIENCE must be an absolute HTTPS URL.')
+# Only enforced when OAuth is on. The issuer falls back to ALIENX_PUBLIC_BASE_URL,
+# so validating it unconditionally would stop an existing plain-HTTP deployment
+# from starting even though it never serves an OAuth endpoint.
+if _oauth_enabled_flag:
+    if (_issuer_url.scheme not in ('http', 'https') or not _issuer_url.netloc
+            or _issuer_url.path not in ('', '/') or _issuer_url.query or _issuer_url.fragment
+            or '@' in _issuer_url.netloc):
+        raise ValueError('OAUTH_ISSUER must be an absolute origin such as https://example.com.')
+    if (_issuer_url.scheme != 'https'
+            and _issuer_url.hostname not in ('localhost', '127.0.0.1', '::1')):
+        raise ValueError('OAUTH_ISSUER must use HTTPS outside local development.')
+    if _audience_url.scheme not in ('http', 'https') or not _audience_url.netloc:
+        raise ValueError('OAUTH_AUDIENCE must be an absolute HTTPS URL.')
+
+# Signs the OAuth CSRF tokens and login cookies. A per-process random fallback
+# keeps development working, but it invalidates every session on restart and
+# differs across Gunicorn workers, so a real deployment must set it explicitly.
+oauth_secret_key = os.environ.get('SECRET_KEY', '').strip()
+if _oauth_enabled_flag and not oauth_secret_key:
+    raise ValueError('SECRET_KEY must be set when ALIENX_OAUTH_ENABLED is on; '
+                     'it signs OAuth CSRF tokens and login cookies.')
+if not oauth_secret_key:
+    oauth_secret_key = secrets.token_urlsafe(32)
 
 owner_password_hash = os.environ.get('OWNER_PASSWORD_HASH', '').strip()
 oauth_owner_configured = bool(owner_password_hash.startswith('$argon2'))
@@ -171,7 +187,8 @@ if not owner_password_hash:
     logger.info('OWNER_PASSWORD_HASH is not set; OAuth owner login is disabled.')
 
 app.config.update(
-    OAUTH_ENABLED=_enabled_env('ALIENX_OAUTH_ENABLED', '0'),
+    SECRET_KEY=oauth_secret_key,
+    OAUTH_ENABLED=_oauth_enabled_flag,
     OAUTH_ISSUER=oauth_issuer,
     OAUTH_AUDIENCE=oauth_audience,
     OAUTH_OWNER_CONFIGURED=oauth_owner_configured,
@@ -306,6 +323,7 @@ def _pg_schema_ready(db):
         SELECT
             to_regclass('shares') IS NOT NULL AS has_shares,
             to_regclass('rate_limits') IS NOT NULL AS has_rate_limits,
+            to_regclass('oauth_clients') IS NOT NULL AS has_oauth,
             (SELECT COUNT(*) FROM information_schema.columns
              WHERE table_schema = current_schema() AND table_name = 'shares'
                AND column_name IN ('provider', 'salt', 'iv', 'is_encrypted')) AS col_count,
@@ -313,7 +331,10 @@ def _pg_schema_ready(db):
              WHERE table_schema = current_schema() AND table_name = 'shares'
                AND column_name = 'provider' LIMIT 1) AS provider_default
     ''').fetchone()
+    # A database created before the OAuth tables existed must not report ready,
+    # or the idempotent OAUTH_SCHEMA below would never run against it.
     if not (row and row['has_shares'] and row['has_rate_limits']
+            and row['has_oauth']
             and row['col_count'] == 4
             and row['provider_default']
             and 'vercel' in str(row['provider_default'])):

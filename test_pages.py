@@ -186,7 +186,7 @@ class PagesTest(unittest.TestCase):
         ready_conn = MagicMock(spec=flask_app.psycopg.Connection)
         ready_conn.execute.side_effect = [
             MagicMock(fetchone=MagicMock(return_value={
-                'has_shares': True, 'has_rate_limits': True,
+                'has_shares': True, 'has_rate_limits': True, 'has_oauth': True,
                 'col_count': 4, 'provider_default': "'vercel'::text",
             })),
             MagicMock(fetchone=MagicMock(return_value=None)),
@@ -199,7 +199,7 @@ class PagesTest(unittest.TestCase):
         fresh_conn = MagicMock(spec=flask_app.psycopg.Connection)
         fresh_conn.execute.side_effect = [
             MagicMock(fetchone=MagicMock(return_value={
-                'has_shares': False, 'has_rate_limits': False,
+                'has_shares': False, 'has_rate_limits': False, 'has_oauth': False,
                 'col_count': 0, 'provider_default': None,
             })),
             MagicMock(), MagicMock(), MagicMock(), MagicMock(),
