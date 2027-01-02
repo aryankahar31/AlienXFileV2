@@ -451,7 +451,10 @@ def authorize():
     limit = int(current_app.config.get('OAUTH_AUTHORIZE_RATE_LIMIT') or 60)
     window = int(current_app.config.get('RATE_WINDOW_SECONDS') or 600)
     if store.reserve_rate_limit('oauth_authorize', store.client_address(), limit, window):
-        return _render_error('Too many requests. Try again later.', 429)
+        body, status = _render_error('Too many requests. Try again later.', 429)
+        throttled = current_app.make_response((body, status))
+        throttled.headers['Retry-After'] = str(window)
+        return throttled
     client_id = request.args.get('client_id') or ''
     client = _resolve_client(client_id)
     if client is None:

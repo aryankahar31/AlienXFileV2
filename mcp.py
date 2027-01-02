@@ -367,7 +367,10 @@ def _mcp_cors_headers(response):
     origin = request.headers.get('Origin', '')
     if origin and origin in _allowed_origins():
         response.headers['Access-Control-Allow-Origin'] = origin
-        response.headers['Access-Control-Expose-Headers'] = 'Mcp-Session-Id'
+        # WWW-Authenticate carries the OAuth challenge and the protected-resource
+        # metadata URL. CORS hides it from browser scripts unless it is exposed,
+        # so a cross-origin MCP client could not discover how to authenticate.
+        response.headers['Access-Control-Expose-Headers'] = 'Mcp-Session-Id, WWW-Authenticate'
         vary = response.headers.get('Vary', '')
         parts = [part.strip() for part in vary.split(',') if part.strip()]
         if 'Origin' not in parts:
