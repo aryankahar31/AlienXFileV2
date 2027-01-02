@@ -23,6 +23,8 @@ from urllib.parse import urljoin, urlparse
 from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
+from oauth.constants import OAUTH_SCHEMA
+
 
 def _get_qrcode():
     module = globals().get('qrcode')
@@ -121,7 +123,75 @@ support_email = os.environ.get('ALIENX_SUPPORT_EMAIL', 'userroot3000@gmail.com')
 if support_email and not re.fullmatch(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', support_email):
     logger.warning('ALIENX_SUPPORT_EMAIL is not a valid address; support pages will hide it.')
     support_email = ''
+
+def _positive_int_env(name, default):
+    """Positive integer from the environment, falling back to `default`."""
+    raw = (os.environ.get(name) or '').strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        logger.warning('%s is not an integer; using %s.', name, default)
+        return default
+    if value <= 0:
+        logger.warning('%s must be positive; using %s.', name, default)
+        return default
+    return value
+
+
+def _enabled_env(name, default):
+    """Truthy environment flag. Anything other than 1/true/yes/on is false."""
+    raw = (os.environ.get(name) or default).strip().lower()
+    return raw in ('1', 'true', 'yes', 'on')
+
+
+# OAuth 2.1 authorization server. Disabled unless ALIENX_OAUTH_ENABLED is set:
+# the endpoints stay unreachable until an operator turns them on deliberately.
+oauth_issuer = (os.environ.get('OAUTH_ISSUER')
+                or os.environ.get('ALIENX_PUBLIC_BASE_URL')
+                or SITE_URL).rstrip('/')
+oauth_audience = (os.environ.get('OAUTH_AUDIENCE') or oauth_issuer + '/mcp').rstrip('/')
+_issuer_url = urlparse(oauth_issuer)
+_audience_url = urlparse(oauth_audience)
+if (_issuer_url.scheme not in ('http', 'https') or not _issuer_url.netloc
+        or _issuer_url.path not in ('', '/') or _issuer_url.query or _issuer_url.fragment
+        or '@' in _issuer_url.netloc):
+    raise ValueError('OAUTH_ISSUER must be an absolute origin such as https://example.com.')
+if _issuer_url.scheme != 'https' and _issuer_url.hostname not in ('localhost', '127.0.0.1', '::1'):
+    raise ValueError('OAUTH_ISSUER must use HTTPS outside local development.')
+if _audience_url.scheme not in ('http', 'https') or not _audience_url.netloc:
+    raise ValueError('OAUTH_AUDIENCE must be an absolute HTTPS URL.')
+
+owner_password_hash = os.environ.get('OWNER_PASSWORD_HASH', '').strip()
+oauth_owner_configured = bool(owner_password_hash.startswith('$argon2'))
+if owner_password_hash and not oauth_owner_configured:
+    logger.warning('OWNER_PASSWORD_HASH is not an Argon2 hash; the owner account stays disabled.')
+if not owner_password_hash:
+    logger.info('OWNER_PASSWORD_HASH is not set; OAuth owner login is disabled.')
+
 app.config.update(
+    OAUTH_ENABLED=_enabled_env('ALIENX_OAUTH_ENABLED', '0'),
+    OAUTH_ISSUER=oauth_issuer,
+    OAUTH_AUDIENCE=oauth_audience,
+    OAUTH_OWNER_CONFIGURED=oauth_owner_configured,
+    OWNER_USERNAME=(os.environ.get('OWNER_USERNAME') or 'owner').strip(),
+    OWNER_PASSWORD_HASH=owner_password_hash,
+    OAUTH_ACCESS_TOKEN_TTL=_positive_int_env('OAUTH_ACCESS_TOKEN_TTL', 900),
+    OAUTH_REFRESH_TOKEN_TTL=_positive_int_env('OAUTH_REFRESH_TOKEN_TTL', 2_592_000),
+    OAUTH_CODE_TTL=_positive_int_env('OAUTH_CODE_TTL', 300),
+    OAUTH_SESSION_TTL=_positive_int_env('OAUTH_SESSION_TTL', 43_200),
+    OAUTH_LOGIN_WINDOW=_positive_int_env('OAUTH_LOGIN_WINDOW', 900),
+    OAUTH_DCR_ENABLED=_enabled_env('OAUTH_DCR_ENABLED', '1'),
+    OAUTH_CIMD_ENABLED=_enabled_env('OAUTH_CIMD_ENABLED', '1'),
+    OAUTH_COOKIE_SECURE=_enabled_env(
+        'OAUTH_COOKIE_SECURE', '1' if _issuer_url.scheme == 'https' else '0'),
+    OAUTH_AUTHORIZE_RATE_LIMIT=_positive_int_env('OAUTH_AUTHORIZE_RATE_LIMIT', 60),
+    OAUTH_TOKEN_RATE_LIMIT=_positive_int_env('OAUTH_TOKEN_RATE_LIMIT', 60),
+    OAUTH_REGISTER_RATE_LIMIT=_positive_int_env('OAUTH_REGISTER_RATE_LIMIT', 10),
+    OAUTH_REVOKE_RATE_LIMIT=_positive_int_env('OAUTH_REVOKE_RATE_LIMIT', 30),
+    OAUTH_ACCOUNT_RATE_LIMIT=_positive_int_env('OAUTH_ACCOUNT_RATE_LIMIT', 60),
+    LOGIN_RATE_LIMIT=_positive_int_env('LOGIN_RATE_LIMIT', 20),
     DATABASE=os.environ.get('ALIENX_DATABASE', str(Path(__file__).with_name('shares.sqlite3'))),
     DATABASE_URL=os.environ.get('DATABASE_URL'),
     BLOB_READ_WRITE_TOKEN=os.environ.get('BLOB_READ_WRITE_TOKEN', '').strip(),
@@ -192,7 +262,7 @@ SCHEMA = '''
         ip TEXT NOT NULL, action TEXT NOT NULL, started DOUBLE PRECISION NOT NULL,
         hits INTEGER NOT NULL, PRIMARY KEY (ip, action)
     );
-'''
+''' + OAUTH_SCHEMA
 BACKFILL_PROVIDER = '''
     UPDATE shares SET provider = CASE
         WHEN url LIKE 'https://litter.catbox.moe/%' THEN 'litterbox' ELSE 'vercel' END
@@ -1888,5 +1958,8 @@ from features import (  # noqa: E402
     mark_burn_after_download,
 )
 
+from oauth.blueprint import oauth_bp  # noqa: E402
+
 app.register_blueprint(mcp_bp)
+app.register_blueprint(oauth_bp)
 app.register_blueprint(features_bp)
