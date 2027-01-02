@@ -523,9 +523,14 @@ def check_rate_limit(action, limit, window):
     db = get_db()
     with transaction(db):
         query(db, 'DELETE FROM rate_limits WHERE started <= ? AND action = ?', (now - window, action))
+        # The cutoff must cover the longest window any action uses, including the
+        # OAuth login window. Sweeping at a shorter cutoff would let an unrelated
+        # request clear a login counter early and reset brute-force throttling.
         query(db, '''DELETE FROM rate_limits
                      WHERE started <= ? AND action <> 'mcp_bytes' ''',
-              (now - max(app.config['RATE_WINDOW_SECONDS'], app.config['MCP_RATE_WINDOW']),))
+              (now - max(app.config['RATE_WINDOW_SECONDS'],
+                         app.config['MCP_RATE_WINDOW'],
+                         app.config.get('OAUTH_LOGIN_WINDOW') or 0),))
         query(db, '''INSERT INTO rate_limits VALUES (?, ?, ?, 1)
                       ON CONFLICT(ip, action) DO UPDATE SET hits = rate_limits.hits + 1''',
                    (address, action, now))

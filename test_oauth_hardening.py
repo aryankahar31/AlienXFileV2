@@ -170,6 +170,37 @@ class LoginRateLimitTest(_OAuthAppCase):
         self.assertEqual(response.status_code, 429)
         self.assertTrue(response.headers.get('Retry-After'))
 
+    def test_unrelated_request_does_not_clear_login_throttling_early(self):
+        import time
+
+        from flask_app import check_rate_limit, get_db, query
+        from oauth import store
+
+        with app.test_request_context('/login'):
+            initialize_database()
+            address = store.client_address()
+            for _ in range(self.login_rate_limit + 5):
+                store.record_rate_limit('login_addr', address, self.login_rate_limit, 900)
+            self.assertTrue(store.rate_limited('login_addr', address, self.login_rate_limit, 900))
+
+            # 700s old: inside the 900s login window but outside the 600s sweep
+            # cutoff, so an unrelated request used to delete the counter and
+            # hand an attacker a fresh brute-force budget.
+            query(get_db(), "UPDATE rate_limits SET started = ? WHERE action = 'login_addr'",
+                  (time.time() - 700,))
+            check_rate_limit('lookup', 1000, 600)
+            self.assertTrue(
+                store.rate_limited('login_addr', address, self.login_rate_limit, 900),
+                'an unrelated request must not clear login throttling early',
+            )
+
+            # Past the login window the counter should genuinely be gone.
+            query(get_db(), "UPDATE rate_limits SET started = ? WHERE action = 'login_addr'",
+                  (time.time() - 1000,))
+            check_rate_limit('lookup', 1000, 600)
+            self.assertFalse(
+                store.rate_limited('login_addr', address, self.login_rate_limit, 900))
+
     def test_expired_window_recovers(self):
         from oauth import store
 
