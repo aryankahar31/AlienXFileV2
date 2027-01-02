@@ -186,7 +186,7 @@ class PagesTest(unittest.TestCase):
         ready_conn = MagicMock(spec=flask_app.psycopg.Connection)
         ready_conn.execute.side_effect = [
             MagicMock(fetchone=MagicMock(return_value={
-                'has_shares': True, 'has_rate_limits': True,
+                'has_shares': True, 'has_rate_limits': True, 'has_oauth': True,
                 'col_count': 4, 'provider_default': "'vercel'::text",
             })),
             MagicMock(fetchone=MagicMock(return_value=None)),
@@ -199,7 +199,7 @@ class PagesTest(unittest.TestCase):
         fresh_conn = MagicMock(spec=flask_app.psycopg.Connection)
         fresh_conn.execute.side_effect = [
             MagicMock(fetchone=MagicMock(return_value={
-                'has_shares': False, 'has_rate_limits': False,
+                'has_shares': False, 'has_rate_limits': False, 'has_oauth': False,
                 'col_count': 0, 'provider_default': None,
             })),
             MagicMock(), MagicMock(), MagicMock(), MagicMock(),
@@ -208,6 +208,26 @@ class PagesTest(unittest.TestCase):
         with patch('flask_app.get_db', return_value=fresh_conn):
             flask_app.initialize_database()
         fresh_conn.transaction.assert_called_once()
+
+        # 4) A database predating the OAuth tables must not count as ready, or the
+        # idempotent OAUTH_SCHEMA never runs and enabling OAuth fails at runtime.
+        legacy_conn = MagicMock(spec=flask_app.psycopg.Connection)
+        legacy_conn.execute.side_effect = [
+            MagicMock(fetchone=MagicMock(return_value={
+                'has_shares': True, 'has_rate_limits': True, 'has_oauth': False,
+                'col_count': 4, 'provider_default': "'vercel'::text",
+            })),
+            MagicMock(), MagicMock(), MagicMock(), MagicMock(),
+            MagicMock(), MagicMock(), MagicMock(),
+        ]
+        with patch('flask_app.get_db', return_value=legacy_conn):
+            flask_app.initialize_database()
+        legacy_conn.transaction.assert_called_once()
+        self.assertIn(
+            flask_app.SCHEMA,
+            [call.args[0] for call in legacy_conn.execute.call_args_list if call.args],
+            'the OAuth-aware schema must be executed against a pre-OAuth database',
+        )
 
 
 if __name__ == '__main__':
