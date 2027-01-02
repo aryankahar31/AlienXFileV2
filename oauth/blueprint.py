@@ -725,6 +725,8 @@ def _login_form(next_url, error=None, status=200):
 
 @oauth_bp.route('/logout', methods=['POST'])
 def logout():
+    if not oauth_enabled():
+        return _render_error('Not found.', 404)
     session = _session()
     if session is not None:
         submitted = request.form.get('csrf_token') or ''
@@ -737,6 +739,8 @@ def logout():
 
 @oauth_bp.route('/account', methods=['GET'])
 def account():
+    if not oauth_enabled():
+        return _render_error('Not found.', 404)
     session = _session()
     if session is None:
         return _login_redirect('/account')
@@ -759,11 +763,15 @@ def _revoke_client(client_id):
 
 @oauth_bp.route('/account/revoke-client', methods=['POST'])
 def revoke_client_form():
+    if not oauth_enabled():
+        return _render_error('Not found.', 404)
     return _revoke_client(request.form.get('client_id') or '')
 
 
 @oauth_bp.route('/account/clients/<path:client_id>/revoke', methods=['POST'])
 def revoke_client(client_id):
+    if not oauth_enabled():
+        return _render_error('Not found.', 404)
     return _revoke_client(client_id)
 
 

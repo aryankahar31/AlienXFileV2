@@ -21,6 +21,7 @@ from flask import Flask, Response, g, jsonify, redirect, render_template, reques
 from psycopg.rows import dict_row
 from urllib.parse import urljoin, urlparse
 from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.utils import secure_filename
 
 from oauth.constants import OAUTH_SCHEMA
@@ -272,6 +273,30 @@ banned_exts = {'.exe', '.scr', '.cpl', '.jar', '.bat', '.cmd', '.com', '.pif', '
 BLOB_API = 'https://vercel.com/api/blob'
 # BunkerWeb rejects the default python-requests agent on Litterbox requests.
 LITTERBOX_REQUEST_UA = 'curl/8.5.0'
+def apply_proxy_trust(target_app):
+    """Trust the reverse proxy's scheme, but only behind a known proxy.
+
+    Render and PythonAnywhere terminate TLS in front of the application and
+    report the original scheme in X-Forwarded-Proto. ProxyFix is therefore
+    enabled only when the deployment is known to sit behind that proxy, so a
+    client-supplied header can never mark a direct request as HTTPS.
+
+    X-Forwarded-For and Host are deliberately not trusted (x_for=0, x_host=0):
+    the client address keeps coming from CF-Connecting-IP / X-Real-IP through
+    client_address(), and trusting Host would let a caller rewrite the issuer
+    and redirect origins the OAuth metadata advertises.
+    """
+    trusted = bool(target_app.config.get('TRUST_RENDER_PROXY')
+                   or target_app.config.get('TRUST_PYTHONANYWHERE_PROXY'))
+    if trusted:
+        target_app.wsgi_app = ProxyFix(target_app.wsgi_app, x_for=0, x_proto=1,
+                                       x_host=0, x_port=0, x_prefix=0)
+    return trusted
+
+
+apply_proxy_trust(app)
+
+
 SCHEMA = '''
     CREATE TABLE IF NOT EXISTS shares (
         key TEXT PRIMARY KEY, type TEXT NOT NULL, name TEXT NOT NULL,
@@ -632,6 +657,11 @@ def limit_requests():
 def response_headers(response):
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['Referrer-Policy'] = 'no-referrer'
+    # Only on a genuinely secure request. `request.is_secure` reflects
+    # X-Forwarded-Proto only behind a trusted proxy (see apply_proxy_trust), so
+    # a client cannot induce HSTS on a plain-HTTP deployment.
+    if request.is_secure:
+        response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
     response.headers['Content-Security-Policy'] = (
         "default-src 'self'; script-src 'self' 'unsafe-inline'; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
