@@ -250,7 +250,11 @@ def _validate_client_metadata(payload):
         value = payload[field]
         if not isinstance(value, str) or not value or len(value) > MAX_METADATA_URI:
             return f'{field} must be a URL of at most {MAX_METADATA_URI} characters.'
-        parsed = urlparse(value)
+        try:
+            parsed = urlparse(value)
+        except ValueError:
+            # urlparse raises on a malformed IPv6 literal such as "https://[oops".
+            return f'{field} must be an absolute http(s) URL.'
         if parsed.scheme not in ('https', 'http') or not parsed.netloc:
             return f'{field} must be an absolute http(s) URL.'
         if parsed.scheme == 'http' and parsed.hostname not in ('localhost', '127.0.0.1', '::1'):

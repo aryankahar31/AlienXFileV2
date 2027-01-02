@@ -97,6 +97,13 @@ class RegistrationHardeningTest(_OAuthAppCase):
     def test_localhost_http_metadata_uri_is_allowed(self):
         self.assertEqual(self._register(logo_uri='http://localhost:8080/l.png').status_code, 201)
 
+    def test_malformed_ipv6_metadata_uri_is_rejected_not_a_server_error(self):
+        # urlparse raises ValueError on an unterminated IPv6 literal, which
+        # reached the client as a 500 before it was caught.
+        for bad in ('https://[oops', 'http://[::1', 'https://user@[v1.x'):
+            with self.subTest(logo_uri=bad):
+                self.assertEqual(self._register(logo_uri=bad).status_code, 400)
+
     def test_malformed_contacts_are_rejected(self):
         for contacts in ({'not': 'a list'}, [123], [''], ['x' * 300], ['a'] * 6):
             with self.subTest(contacts=contacts):
@@ -153,13 +160,21 @@ class LoginRateLimitTest(_OAuthAppCase):
             # again rather than redirecting an already-signed-in caller.
             self.client.delete_cookie(blueprint.SESSION_COOKIE)
 
-        from oauth import store
+        from flask_app import get_db, query
 
+        # Assert the counters gained no hits at all, rather than merely staying
+        # under the limit: a leak of a few units would pass a limit-only check.
         with app.test_request_context('/login'):
-            self.assertFalse(
-                store.rate_limited('login_addr', store.client_address(), 20, 900),
-                'successful sign-ins must not consume the rate-limit budget',
-            )
+            rows = query(
+                get_db(),
+                "SELECT ip, action, hits FROM rate_limits WHERE action IN "
+                "('login_addr', 'login_user')",
+                (),
+            ).fetchall()
+        self.assertEqual(
+            [(row['ip'], row['action'], row['hits']) for row in rows], [],
+            'successful sign-ins must leave no login rate-limit rows behind',
+        )
 
     def test_throttled_response_carries_retry_after(self):
         response = None
