@@ -172,6 +172,15 @@ class PostgresOAuthFlowTest(unittest.TestCase):
         rotated = response.get_json()
         self.assertNotEqual(rotated['refresh_token'], tokens['refresh_token'])
 
+        # Validate the rotated pair *before* replaying the old token. Asserting
+        # only after replay would still pass if rotation issued an already-expired
+        # access token or recorded the wrong resource.
+        with app.app_context():
+            context = validate_access_token(rotated['access_token'], AUDIENCE)
+        self.assertIsNotNone(context, 'the rotated access token must validate')
+        self.assertEqual(context['resource'], AUDIENCE)
+        self.assertGreater(rotated['expires_in'], 0)
+
         replay = self.client.post('/oauth/token', data={
             'grant_type': 'refresh_token',
             'refresh_token': tokens['refresh_token'],
